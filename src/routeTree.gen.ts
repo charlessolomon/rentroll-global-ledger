@@ -17,6 +17,7 @@ import { Route as AppMoneyRouteImport } from './routes/app.money'
 import { Route as AppPropertiesRouteImport } from './routes/app.properties'
 import { Route as AppTenanciesRouteImport } from './routes/app.tenancies'
 import { Route as AppApplicationsIndexRouteImport } from './routes/app.applications.index'
+import { Route as AppApplicationsApplicationIdRouteImport } from './routes/app.applications.$applicationId'
 import { Route as AppPropertiesIndexRouteImport } from './routes/app.properties.index'
 import { Route as AppPropertiesPropertyIdRouteImport } from './routes/app.properties.$propertyId'
 import { Route as AppTenanciesIndexRouteImport } from './routes/app.tenancies.index'
@@ -62,6 +63,12 @@ const AppApplicationsIndexRoute = AppApplicationsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppApplicationsRoute,
 } as any)
+const AppApplicationsApplicationIdRoute =
+  AppApplicationsApplicationIdRouteImport.update({
+    id: '/$applicationId',
+    path: '/$applicationId',
+    getParentRoute: () => AppApplicationsRoute,
+  } as any)
 const AppPropertiesIndexRoute = AppPropertiesIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -91,6 +98,7 @@ export interface FileRoutesByFullPath {
   '/app/properties': typeof AppPropertiesRouteWithChildren
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/app/': typeof AppIndexRoute
+  '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
   '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/tenancies/$tenancyId': typeof AppTenanciesTenancyIdRoute
   '/app/applications/': typeof AppApplicationsIndexRoute
@@ -101,6 +109,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/app/money': typeof AppMoneyRoute
   '/app': typeof AppIndexRoute
+  '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
   '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/tenancies/$tenancyId': typeof AppTenanciesTenancyIdRoute
   '/app/applications': typeof AppApplicationsIndexRoute
@@ -116,6 +125,7 @@ export interface FileRoutesById {
   '/app/properties': typeof AppPropertiesRouteWithChildren
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/app/': typeof AppIndexRoute
+  '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
   '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/tenancies/$tenancyId': typeof AppTenanciesTenancyIdRoute
   '/app/applications/': typeof AppApplicationsIndexRoute
@@ -132,6 +142,7 @@ export interface FileRouteTypes {
     | '/app/properties'
     | '/app/tenancies'
     | '/app/'
+    | '/app/applications/$applicationId'
     | '/app/properties/$propertyId'
     | '/app/tenancies/$tenancyId'
     | '/app/applications/'
@@ -142,6 +153,7 @@ export interface FileRouteTypes {
     | '/'
     | '/app/money'
     | '/app'
+    | '/app/applications/$applicationId'
     | '/app/properties/$propertyId'
     | '/app/tenancies/$tenancyId'
     | '/app/applications'
@@ -156,6 +168,7 @@ export interface FileRouteTypes {
     | '/app/properties'
     | '/app/tenancies'
     | '/app/'
+    | '/app/applications/$applicationId'
     | '/app/properties/$propertyId'
     | '/app/tenancies/$tenancyId'
     | '/app/applications/'
@@ -226,6 +239,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppApplicationsIndexRouteImport
       parentRoute: typeof AppApplicationsRoute
     }
+    '/app/applications/$applicationId': {
+      id: '/app/applications/$applicationId'
+      path: '/$applicationId'
+      fullPath: '/app/applications/$applicationId'
+      preLoaderRoute: typeof AppApplicationsApplicationIdRouteImport
+      parentRoute: typeof AppApplicationsRoute
+    }
     '/app/properties/': {
       id: '/app/properties/'
       path: '/'
@@ -258,10 +278,12 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppApplicationsRouteChildren {
+  AppApplicationsApplicationIdRoute: typeof AppApplicationsApplicationIdRoute
   AppApplicationsIndexRoute: typeof AppApplicationsIndexRoute
 }
 
 const AppApplicationsRouteChildren: AppApplicationsRouteChildren = {
+  AppApplicationsApplicationIdRoute: AppApplicationsApplicationIdRoute,
   AppApplicationsIndexRoute: AppApplicationsIndexRoute,
 }
 
