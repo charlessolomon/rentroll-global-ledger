@@ -1,4 +1,4 @@
-import { Link, createFileRoute, notFound } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import {
   ArrowLeft, BadgeCheck, CircleSlash, FileText, IdCard, Mail, Phone, ShieldCheck, Wallet,
 } from "lucide-react";
