@@ -13,11 +13,14 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as AppIndexRouteImport } from './routes/app.index'
 import { Route as AppApplicationsRouteImport } from './routes/app.applications'
+import { Route as AppMaintenanceRouteImport } from './routes/app.maintenance'
 import { Route as AppMoneyRouteImport } from './routes/app.money'
 import { Route as AppPropertiesRouteImport } from './routes/app.properties'
 import { Route as AppTenanciesRouteImport } from './routes/app.tenancies'
 import { Route as AppApplicationsIndexRouteImport } from './routes/app.applications.index'
 import { Route as AppApplicationsApplicationIdRouteImport } from './routes/app.applications.$applicationId'
+import { Route as AppMaintenanceIndexRouteImport } from './routes/app.maintenance.index'
+import { Route as AppMaintenanceWorkOrderIdRouteImport } from './routes/app.maintenance.$workOrderId'
 import { Route as AppPropertiesIndexRouteImport } from './routes/app.properties.index'
 import { Route as AppPropertiesPropertyIdRouteImport } from './routes/app.properties.$propertyId'
 import { Route as AppTenanciesIndexRouteImport } from './routes/app.tenancies.index'
@@ -41,6 +44,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppApplicationsRoute = AppApplicationsRouteImport.update({
   id: '/applications',
   path: '/applications',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppMaintenanceRoute = AppMaintenanceRouteImport.update({
+  id: '/maintenance',
+  path: '/maintenance',
   getParentRoute: () => AppRoute,
 } as any)
 const AppMoneyRoute = AppMoneyRouteImport.update({
@@ -69,6 +77,17 @@ const AppApplicationsApplicationIdRoute =
     path: '/$applicationId',
     getParentRoute: () => AppApplicationsRoute,
   } as any)
+const AppMaintenanceIndexRoute = AppMaintenanceIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppMaintenanceRoute,
+} as any)
+const AppMaintenanceWorkOrderIdRoute =
+  AppMaintenanceWorkOrderIdRouteImport.update({
+    id: '/$workOrderId',
+    path: '/$workOrderId',
+    getParentRoute: () => AppMaintenanceRoute,
+  } as any)
 const AppPropertiesIndexRoute = AppPropertiesIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -94,14 +113,17 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/app': typeof AppRouteWithChildren
   '/app/applications': typeof AppApplicationsRouteWithChildren
+  '/app/maintenance': typeof AppMaintenanceRouteWithChildren
   '/app/money': typeof AppMoneyRoute
   '/app/properties': typeof AppPropertiesRouteWithChildren
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/app/': typeof AppIndexRoute
   '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
+  '/app/maintenance/$workOrderId': typeof AppMaintenanceWorkOrderIdRoute
   '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/tenancies/$tenancyId': typeof AppTenanciesTenancyIdRoute
   '/app/applications/': typeof AppApplicationsIndexRoute
+  '/app/maintenance/': typeof AppMaintenanceIndexRoute
   '/app/properties/': typeof AppPropertiesIndexRoute
   '/app/tenancies/': typeof AppTenanciesIndexRoute
 }
@@ -110,9 +132,11 @@ export interface FileRoutesByTo {
   '/app/money': typeof AppMoneyRoute
   '/app': typeof AppIndexRoute
   '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
+  '/app/maintenance/$workOrderId': typeof AppMaintenanceWorkOrderIdRoute
   '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/tenancies/$tenancyId': typeof AppTenanciesTenancyIdRoute
   '/app/applications': typeof AppApplicationsIndexRoute
+  '/app/maintenance': typeof AppMaintenanceIndexRoute
   '/app/properties': typeof AppPropertiesIndexRoute
   '/app/tenancies': typeof AppTenanciesIndexRoute
 }
@@ -121,14 +145,17 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/app': typeof AppRouteWithChildren
   '/app/applications': typeof AppApplicationsRouteWithChildren
+  '/app/maintenance': typeof AppMaintenanceRouteWithChildren
   '/app/money': typeof AppMoneyRoute
   '/app/properties': typeof AppPropertiesRouteWithChildren
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/app/': typeof AppIndexRoute
   '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
+  '/app/maintenance/$workOrderId': typeof AppMaintenanceWorkOrderIdRoute
   '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/tenancies/$tenancyId': typeof AppTenanciesTenancyIdRoute
   '/app/applications/': typeof AppApplicationsIndexRoute
+  '/app/maintenance/': typeof AppMaintenanceIndexRoute
   '/app/properties/': typeof AppPropertiesIndexRoute
   '/app/tenancies/': typeof AppTenanciesIndexRoute
 }
@@ -138,14 +165,17 @@ export interface FileRouteTypes {
     | '/'
     | '/app'
     | '/app/applications'
+    | '/app/maintenance'
     | '/app/money'
     | '/app/properties'
     | '/app/tenancies'
     | '/app/'
     | '/app/applications/$applicationId'
+    | '/app/maintenance/$workOrderId'
     | '/app/properties/$propertyId'
     | '/app/tenancies/$tenancyId'
     | '/app/applications/'
+    | '/app/maintenance/'
     | '/app/properties/'
     | '/app/tenancies/'
   fileRoutesByTo: FileRoutesByTo
@@ -154,9 +184,11 @@ export interface FileRouteTypes {
     | '/app/money'
     | '/app'
     | '/app/applications/$applicationId'
+    | '/app/maintenance/$workOrderId'
     | '/app/properties/$propertyId'
     | '/app/tenancies/$tenancyId'
     | '/app/applications'
+    | '/app/maintenance'
     | '/app/properties'
     | '/app/tenancies'
   id:
@@ -164,14 +196,17 @@ export interface FileRouteTypes {
     | '/'
     | '/app'
     | '/app/applications'
+    | '/app/maintenance'
     | '/app/money'
     | '/app/properties'
     | '/app/tenancies'
     | '/app/'
     | '/app/applications/$applicationId'
+    | '/app/maintenance/$workOrderId'
     | '/app/properties/$propertyId'
     | '/app/tenancies/$tenancyId'
     | '/app/applications/'
+    | '/app/maintenance/'
     | '/app/properties/'
     | '/app/tenancies/'
   fileRoutesById: FileRoutesById
@@ -211,6 +246,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppApplicationsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/maintenance': {
+      id: '/app/maintenance'
+      path: '/maintenance'
+      fullPath: '/app/maintenance'
+      preLoaderRoute: typeof AppMaintenanceRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/money': {
       id: '/app/money'
       path: '/money'
@@ -245,6 +287,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/app/applications/$applicationId'
       preLoaderRoute: typeof AppApplicationsApplicationIdRouteImport
       parentRoute: typeof AppApplicationsRoute
+    }
+    '/app/maintenance/': {
+      id: '/app/maintenance/'
+      path: '/'
+      fullPath: '/app/maintenance/'
+      preLoaderRoute: typeof AppMaintenanceIndexRouteImport
+      parentRoute: typeof AppMaintenanceRoute
+    }
+    '/app/maintenance/$workOrderId': {
+      id: '/app/maintenance/$workOrderId'
+      path: '/$workOrderId'
+      fullPath: '/app/maintenance/$workOrderId'
+      preLoaderRoute: typeof AppMaintenanceWorkOrderIdRouteImport
+      parentRoute: typeof AppMaintenanceRoute
     }
     '/app/properties/': {
       id: '/app/properties/'
@@ -291,6 +347,20 @@ const AppApplicationsRouteWithChildren = AppApplicationsRoute._addFileChildren(
   AppApplicationsRouteChildren,
 )
 
+interface AppMaintenanceRouteChildren {
+  AppMaintenanceWorkOrderIdRoute: typeof AppMaintenanceWorkOrderIdRoute
+  AppMaintenanceIndexRoute: typeof AppMaintenanceIndexRoute
+}
+
+const AppMaintenanceRouteChildren: AppMaintenanceRouteChildren = {
+  AppMaintenanceWorkOrderIdRoute: AppMaintenanceWorkOrderIdRoute,
+  AppMaintenanceIndexRoute: AppMaintenanceIndexRoute,
+}
+
+const AppMaintenanceRouteWithChildren = AppMaintenanceRoute._addFileChildren(
+  AppMaintenanceRouteChildren,
+)
+
 interface AppPropertiesRouteChildren {
   AppPropertiesPropertyIdRoute: typeof AppPropertiesPropertyIdRoute
   AppPropertiesIndexRoute: typeof AppPropertiesIndexRoute
@@ -321,6 +391,7 @@ const AppTenanciesRouteWithChildren = AppTenanciesRoute._addFileChildren(
 
 interface AppRouteChildren {
   AppApplicationsRoute: typeof AppApplicationsRouteWithChildren
+  AppMaintenanceRoute: typeof AppMaintenanceRouteWithChildren
   AppMoneyRoute: typeof AppMoneyRoute
   AppPropertiesRoute: typeof AppPropertiesRouteWithChildren
   AppTenanciesRoute: typeof AppTenanciesRouteWithChildren
@@ -329,6 +400,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppApplicationsRoute: AppApplicationsRouteWithChildren,
+  AppMaintenanceRoute: AppMaintenanceRouteWithChildren,
   AppMoneyRoute: AppMoneyRoute,
   AppPropertiesRoute: AppPropertiesRouteWithChildren,
   AppTenanciesRoute: AppTenanciesRouteWithChildren,
@@ -344,3 +416,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
