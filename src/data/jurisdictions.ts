@@ -127,7 +127,7 @@ export const HELP_TERMS: HelpTerm[] = [
   { key: "security_deposit", term: "Security deposit", explanation: "Refundable money held for damage or unpaid rent. State law sets both a cap and a deadline for returning it with itemised deductions." },
   { key: "allocation", term: "Allocation", explanation: "Applying a payment to specific charges. A part payment is split across charges, so you can always see exactly what is still owed." },
   { key: "stamp_duty", term: "Stamp duty", explanation: "A government duty on the tenancy agreement. In Lagos it falls due within 40 days of signing." },
-  { key: "adverse_action", term: "Adverse action", explanation: "Any decision less favourable than advertised — a denial, a co-signer requirement, a higher deposit. US law requires written notice when a consumer report was used." },
+  { key: "adverse_action", term: "Adverse action", explanation: "Any decision less favourable than advertised, a denial, a co-signer requirement, a higher deposit. US law requires written notice when a consumer report was used." },
 ];
 
 export const FX = { NGN_PER_USD: 1580, date: "2026-08-01" };

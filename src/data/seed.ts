@@ -173,13 +173,13 @@ export const TENANCIES: Tenancy[] = [
 ];
 
 export const CHARGES: Charge[] = [
-  { id: "c-1", organisationId: "org-ashgrove", tenancyId: "t-ad1a", kind: "rent", label: "Annual rent 01 Nov 2025 – 31 Oct 2026", amount: { amount: 7200000, currency: "NGN" }, dueDate: "2025-11-01", periodStart: "2025-11-01", periodEnd: "2026-10-31", refundable: false, status: "paid", paidAmount: 7200000 },
+  { id: "c-1", organisationId: "org-ashgrove", tenancyId: "t-ad1a", kind: "rent", label: "Annual rent 01 Nov 2025 to 31 Oct 2026", amount: { amount: 7200000, currency: "NGN" }, dueDate: "2025-11-01", periodStart: "2025-11-01", periodEnd: "2026-10-31", refundable: false, status: "paid", paidAmount: 7200000 },
   { id: "c-2", organisationId: "org-ashgrove", tenancyId: "t-ad1a", kind: "service_charge", feeTypeKey: "service_charge", label: "Service charge 2026", amount: { amount: 600000, currency: "NGN" }, dueDate: "2026-07-01", refundable: false, status: "overdue", paidAmount: 200000 },
-  { id: "c-3", organisationId: "org-ashgrove", tenancyId: "t-lk1", kind: "rent", label: "Annual rent 15 Sep 2025 – 14 Sep 2026", amount: { amount: 12000000, currency: "NGN" }, dueDate: "2025-09-15", periodStart: "2025-09-15", periodEnd: "2026-09-14", refundable: false, status: "paid", paidAmount: 12000000 },
-  { id: "c-4", organisationId: "org-ashgrove", tenancyId: "t-lk1", kind: "rent", label: "Annual rent 15 Sep 2026 – 14 Sep 2027", amount: { amount: 12600000, currency: "NGN" }, dueDate: "2026-09-15", periodStart: "2026-09-15", periodEnd: "2027-09-14", refundable: false, status: "due", paidAmount: 0 },
-  { id: "c-5", organisationId: "org-ashgrove", tenancyId: "t-sh204", kind: "rent", label: "Rent — August 2026", amount: { amount: 2150, currency: "USD" }, dueDate: "2026-08-01", periodStart: "2026-08-01", periodEnd: "2026-08-31", refundable: false, status: "due", paidAmount: 0 },
-  { id: "c-6", organisationId: "org-ashgrove", tenancyId: "t-sh204", kind: "rent", label: "Rent — July 2026", amount: { amount: 2150, currency: "USD" }, dueDate: "2026-07-01", periodStart: "2026-07-01", periodEnd: "2026-07-31", refundable: false, status: "paid", paidAmount: 2150 },
-  { id: "c-7", organisationId: "org-ashgrove", tenancyId: "t-bk1802", kind: "rent", label: "Rent — July 2026", amount: { amount: 3400, currency: "USD" }, dueDate: "2026-07-01", refundable: false, status: "part_paid", paidAmount: 1700 },
+  { id: "c-3", organisationId: "org-ashgrove", tenancyId: "t-lk1", kind: "rent", label: "Annual rent 15 Sep 2025 to 14 Sep 2026", amount: { amount: 12000000, currency: "NGN" }, dueDate: "2025-09-15", periodStart: "2025-09-15", periodEnd: "2026-09-14", refundable: false, status: "paid", paidAmount: 12000000 },
+  { id: "c-4", organisationId: "org-ashgrove", tenancyId: "t-lk1", kind: "rent", label: "Annual rent 15 Sep 2026 to 14 Sep 2027", amount: { amount: 12600000, currency: "NGN" }, dueDate: "2026-09-15", periodStart: "2026-09-15", periodEnd: "2027-09-14", refundable: false, status: "due", paidAmount: 0 },
+  { id: "c-5", organisationId: "org-ashgrove", tenancyId: "t-sh204", kind: "rent", label: "Rent for August 2026", amount: { amount: 2150, currency: "USD" }, dueDate: "2026-08-01", periodStart: "2026-08-01", periodEnd: "2026-08-31", refundable: false, status: "due", paidAmount: 0 },
+  { id: "c-6", organisationId: "org-ashgrove", tenancyId: "t-sh204", kind: "rent", label: "Rent for July 2026", amount: { amount: 2150, currency: "USD" }, dueDate: "2026-07-01", periodStart: "2026-07-01", periodEnd: "2026-07-31", refundable: false, status: "paid", paidAmount: 2150 },
+  { id: "c-7", organisationId: "org-ashgrove", tenancyId: "t-bk1802", kind: "rent", label: "Rent for July 2026", amount: { amount: 3400, currency: "USD" }, dueDate: "2026-07-01", refundable: false, status: "part_paid", paidAmount: 1700 },
 ];
 
 export const PAYMENTS: Payment[] = [

@@ -13,13 +13,13 @@ import { useSession } from "@/lib/session-context";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Sign in — Rentroll" },
+      { title: "Sign in | Rentroll" },
       {
         name: "description",
         content:
           "Rentroll is property management software for cross-border owners and the agencies that manage for them, across Nigeria and the United States.",
       },
-      { property: "og:title", content: "Sign in — Rentroll" },
+      { property: "og:title", content: "Sign in | Rentroll" },
       {
         property: "og:description",
         content: "Manage Nigerian and US property in one ledger: rent cycles, fees, compliance and owner statements.",
@@ -117,7 +117,7 @@ function SignIn() {
         <div className="absolute inset-0 bg-gradient-to-t from-sidebar via-sidebar/70 to-sidebar/25" />
         <div className="relative flex h-full flex-col justify-end gap-8 p-14 text-sidebar-foreground">
           <blockquote className="max-w-md font-display text-2xl leading-snug">
-            One ledger for a flat in Ikeja and a condo in Houston — with the fee stack, the
+            One ledger for a flat in Ikeja and a condo in Houston, with the fee stack, the
             compliance clock and the exchange rate all in the right place.
           </blockquote>
           <ul className="grid gap-4 text-sm text-sidebar-foreground/80">

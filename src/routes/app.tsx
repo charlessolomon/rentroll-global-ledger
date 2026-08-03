@@ -6,7 +6,7 @@ export const Route = createFileRoute("/app")({
   component: AppLayout,
 });
 
-/** Route guard — the second gate, after the data accessors. */
+/** Route guard, the second gate, after the data accessors. */
 function AppLayout() {
   const { session, ready } = useSession();
   const navigate = useNavigate();

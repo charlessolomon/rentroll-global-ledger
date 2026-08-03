@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 
-/** Platform brand mark — Rentroll. Never used on customer-facing artifacts. */
+/** Platform brand mark | Rentroll. Never used on customer-facing artifacts. */
 export function RentrollMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" aria-hidden className={cn("h-7 w-7", className)}>
@@ -25,7 +25,7 @@ export function RentrollWordmark({ className }: { className?: string }) {
   );
 }
 
-/** Customer organisation brand — receipts, statements, portals, public forms. */
+/** Customer organisation brand, receipts, statements, portals, public forms. */
 export function OrgBrand({
   name,
   logoUrl,

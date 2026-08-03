@@ -79,14 +79,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Rentroll — cross-border property management" },
+      { title: "Rentroll: cross-border property management" },
       {
         name: "description",
         content:
           "Rentroll manages Nigerian and US property in one ledger: rent cycles, fee stacks, compliance clocks and owner statements.",
       },
       { name: "author", content: "Rentroll" },
-      { property: "og:title", content: "Rentroll — cross-border property management" },
+      { property: "og:title", content: "Rentroll: cross-border property management" },
       {
         property: "og:description",
         content: "Property management for owners in the USA with property in Nigeria, and the agencies that manage for them.",

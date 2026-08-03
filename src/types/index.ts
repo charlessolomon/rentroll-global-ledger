@@ -1,4 +1,4 @@
-// RENTROLL — single source of truth for domain types.
+// RENTROLL, single source of truth for domain types.
 // Every record carries organisationId. No exceptions.
 
 export type ID = string;
