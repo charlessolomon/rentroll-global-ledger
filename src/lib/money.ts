@@ -4,7 +4,7 @@ const SYMBOLS: Record<CurrencyCode, string> = { NGN: "₦", USD: "$" };
 
 /** Naira renders whole (₦2,400,000). Dollars render with cents ($2,400.00). */
 export function formatMoney(money: Money | undefined | null): string {
-  if (!money) return "—";
+  if (!money) return "-";
   return formatAmount(money.amount, money.currency);
 }
 

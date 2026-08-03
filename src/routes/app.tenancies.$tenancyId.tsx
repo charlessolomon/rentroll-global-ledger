@@ -27,13 +27,13 @@ import { useSession } from "@/lib/session-context";
 export const Route = createFileRoute("/app/tenancies/$tenancyId")({
   head: () => ({
     meta: [
-      { title: "Tenancy — Rentroll" },
+      { title: "Tenancy | Rentroll" },
       {
         name: "description",
         content:
           "One tenancy in full: rent cycle, deposit held, charge schedule, payments received and statutory registration.",
       },
-      { property: "og:title", content: "Tenancy — Rentroll" },
+      { property: "og:title", content: "Tenancy | Rentroll" },
       {
         property: "og:description",
         content: "Charge schedule, payments received and registration status for a single tenancy.",
@@ -364,7 +364,7 @@ function TenancyDetail() {
           <section className="rounded-xl border border-border bg-card p-5">
             <SectionHeading title="Local rules" description={juris?.label ?? ""} />
             <ul className="space-y-2 text-sm">
-              <RuleLine label="Default rent cycle" value={juris?.defaultRentCycle ?? "—"} />
+              <RuleLine label="Default rent cycle" value={juris?.defaultRentCycle ?? "-"} />
               <RuleLine label="Notice period" value={`${juris?.noticePeriodDays ?? 0} days`} />
               <RuleLine
                 label="Deposit cap"

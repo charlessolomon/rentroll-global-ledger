@@ -1,5 +1,5 @@
 /**
- * The FIRST access-control gate. Components never touch seed data directly —
+ * The FIRST access-control gate. Components never touch seed data directly , 
  * every accessor takes the session and filters by organisation, then by scope.
  */
 import type { Session } from "@/lib/permissions";

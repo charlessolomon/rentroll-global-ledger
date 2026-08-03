@@ -18,13 +18,13 @@ import { useSession } from "@/lib/session-context";
 export const Route = createFileRoute("/app/properties/")({
   head: () => ({
     meta: [
-      { title: "Properties — Rentroll" },
+      { title: "Properties | Rentroll" },
       {
         name: "description",
         content:
           "Every building in the portfolio with occupancy, annualised rent roll and jurisdiction, across Nigeria and the United States.",
       },
-      { property: "og:title", content: "Properties — Rentroll" },
+      { property: "og:title", content: "Properties | Rentroll" },
       {
         property: "og:description",
         content: "Occupancy and rent roll for each building, Lagos to Houston.",

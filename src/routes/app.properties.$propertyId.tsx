@@ -19,13 +19,13 @@ import { useSession } from "@/lib/session-context";
 export const Route = createFileRoute("/app/properties/$propertyId")({
   head: () => ({
     meta: [
-      { title: "Property — Rentroll" },
+      { title: "Property | Rentroll" },
       {
         name: "description",
         content:
           "Units, tenancies, owners and jurisdiction rules for a single building in the portfolio.",
       },
-      { property: "og:title", content: "Property — Rentroll" },
+      { property: "og:title", content: "Property | Rentroll" },
       {
         property: "og:description",
         content: "Units, tenancies, ownership splits and local rules for one building.",
@@ -72,8 +72,8 @@ function PropertyDetail() {
   const ownerships = listOwnerships(session, property.id);
   const summary = propertySummary(property, units, tenancies);
   const juris = getJurisdiction(property.jurisdictionCode);
-  const partyName = (partyId: string) => parties.find((p) => p.id === partyId)?.name ?? "—";
-  const unitLabel = (unitId: string) => units.find((u) => u.id === unitId)?.label ?? "—";
+  const partyName = (partyId: string) => parties.find((p) => p.id === partyId)?.name ?? "-";
+  const unitLabel = (unitId: string) => units.find((u) => u.id === unitId)?.label ?? "-";
 
   return (
     <AppShell

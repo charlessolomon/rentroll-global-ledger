@@ -24,13 +24,13 @@ import type { Tenancy } from "@/types";
 export const Route = createFileRoute("/app/tenancies/")({
   head: () => ({
     meta: [
-      { title: "Tenancies — Rentroll" },
+      { title: "Tenancies | Rentroll" },
       {
         name: "description",
         content:
           "Every tenancy across Nigeria and the USA with its rent cycle, term dates, balance owing and statutory registration status.",
       },
-      { property: "og:title", content: "Tenancies — Rentroll" },
+      { property: "og:title", content: "Tenancies | Rentroll" },
       {
         property: "og:description",
         content: "Rent cycles, term dates, balances and registration status for every tenancy.",

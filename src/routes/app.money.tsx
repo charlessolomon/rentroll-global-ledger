@@ -27,13 +27,13 @@ import { useSession } from "@/lib/session-context";
 export const Route = createFileRoute("/app/money")({
   head: () => ({
     meta: [
-      { title: "Money — Rentroll" },
+      { title: "Money | Rentroll" },
       {
         name: "description",
         content:
           "Arrears ageing, open charges and recorded payments in naira and dollars, kept in separate currency columns and never blended.",
       },
-      { property: "og:title", content: "Money — Rentroll" },
+      { property: "og:title", content: "Money | Rentroll" },
       {
         property: "og:description",
         content: "Arrears ageing, open charges and payments received across both currencies.",
@@ -133,10 +133,10 @@ function MoneyPage() {
                   <TableRow key={bucket}>
                     <TableCell className="font-medium">{BUCKET_LABEL[bucket]}</TableCell>
                     <TableCell className="tabular text-right">
-                      {ngn === 0 ? "—" : formatAmount(ngn, "NGN")}
+                      {ngn === 0 ? "-" : formatAmount(ngn, "NGN")}
                     </TableCell>
                     <TableCell className="tabular text-right">
-                      {usd === 0 ? "—" : formatAmount(usd, "USD")}
+                      {usd === 0 ? "-" : formatAmount(usd, "USD")}
                     </TableCell>
                     <TableCell className="tabular text-right text-muted-foreground">{count}</TableCell>
                   </TableRow>

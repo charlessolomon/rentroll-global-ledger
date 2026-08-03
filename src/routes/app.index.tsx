@@ -18,13 +18,13 @@ import { useSession } from "@/lib/session-context";
 export const Route = createFileRoute("/app/")({
   head: () => ({
     meta: [
-      { title: "Dashboard — Rentroll" },
+      { title: "Dashboard | Rentroll" },
       {
         name: "description",
         content:
           "Money owed, occupancy, expiring tenancies, open work orders and compliance across the whole portfolio.",
       },
-      { property: "og:title", content: "Dashboard — Rentroll" },
+      { property: "og:title", content: "Dashboard | Rentroll" },
       {
         property: "og:description",
         content: "One view of arrears, occupancy and compliance across Nigeria and the US.",
@@ -55,7 +55,7 @@ function Dashboard() {
 
   const partyOf = (tenancyId: string) => {
     const tenancy = tenancies.find((t) => t.id === tenancyId);
-    return parties.find((p) => p.id === tenancy?.partyId)?.name ?? "—";
+    return parties.find((p) => p.id === tenancy?.partyId)?.name ?? "-";
   };
   const propertyOf = (tenancyId: string) => {
     const tenancy = tenancies.find((t) => t.id === tenancyId);
@@ -134,7 +134,7 @@ function Dashboard() {
                             </span>
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            {property?.name ?? "—"} · due {formatDate(charge.dueDate, juris?.dateFormat)}
+                            {property?.name ?? "-"} · due {formatDate(charge.dueDate, juris?.dateFormat)}
                           </div>
                         </div>
                         <div className="text-right">
@@ -179,7 +179,7 @@ function Dashboard() {
                     <li key={tenancy.id} className="flex items-center justify-between gap-4 py-3">
                       <div className="min-w-0">
                         <div className="truncate text-sm font-medium">
-                          {parties.find((p) => p.id === tenancy.partyId)?.name ?? "—"}
+                          {parties.find((p) => p.id === tenancy.partyId)?.name ?? "-"}
                         </div>
                         <div className="truncate text-xs text-muted-foreground">
                           {property?.name} · {units.find((u) => u.id === tenancy.unitId)?.label}

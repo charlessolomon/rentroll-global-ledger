@@ -45,7 +45,7 @@ export function CurrencyStack({
   totals,
   className,
   tone = "default",
-  emptyLabel = "—",
+  emptyLabel = "-",
 }: {
   totals: CurrencyTotal[];
   className?: string;
