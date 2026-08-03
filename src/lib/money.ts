@@ -20,7 +20,8 @@ export function formatAmount(amount: number, currency: CurrencyCode): string {
 }
 
 export function money(amount: number, currency: CurrencyCode, fxRate?: number, fxDate?: string): Money {
-  return { amount, currency, ...(fxRate ? { fxRate, fxDate } : {}) };
+  if (fxRate !== undefined && fxDate !== undefined) return { amount, currency, fxRate, fxDate };
+  return { amount, currency };
 }
 
 /** Convert, always preserving the original so nothing is displayed rate-less. */
