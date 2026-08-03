@@ -11,6 +11,8 @@ interface SessionState {
 
 interface SessionContextValue {
   session: Session | null;
+  /** False until localStorage has been read, so guards don't redirect too early. */
+  ready: boolean;
   user: ReturnType<typeof getUser>;
   organisation: ReturnType<typeof getOrganisation>;
   organisations: ReturnType<typeof listOrganisationsForUser>;
@@ -23,6 +25,7 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ userId: null, organisationId: null });
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -33,6 +36,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         /* ignore malformed state */
       }
     }
+    setReady(true);
   }, []);
 
   const persist = useCallback((next: SessionState) => {
@@ -65,6 +69,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       userId && organisationId && membership ? { userId, organisationId, membership } : null;
     return {
       session,
+      ready,
       user: userId ? getUser(userId) : undefined,
       organisation: organisationId ? getOrganisation(organisationId) : undefined,
       organisations: userId ? listOrganisationsForUser(userId) : [],
@@ -72,7 +77,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signOut,
       switchOrganisation,
     };
-  }, [state, signIn, signOut, switchOrganisation]);
+  }, [state, ready, signIn, signOut, switchOrganisation]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

@@ -8,12 +8,12 @@ export const Route = createFileRoute("/app")({
 
 /** Route guard — the second gate, after the data accessors. */
 function AppLayout() {
-  const { session } = useSession();
+  const { session, ready } = useSession();
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!session) void navigate({ to: "/" });
-  }, [session, navigate]);
+    if (ready && !session) void navigate({ to: "/" });
+  }, [ready, session, navigate]);
 
   if (!session) return null;
   return <Outlet />;

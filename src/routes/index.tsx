@@ -30,12 +30,12 @@ export const Route = createFileRoute("/")({
 });
 
 function SignIn() {
-  const { session, signIn } = useSession();
+  const { session, ready, signIn } = useSession();
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (session) void navigate({ to: "/app" });
-  }, [session, navigate]);
+    if (ready && session) void navigate({ to: "/app" });
+  }, [ready, session, navigate]);
 
   const demo = listUsers()
     .flatMap((user) => listMembershipsForUser(user.id).slice(0, 1).map((m) => ({ user, membership: m })))
