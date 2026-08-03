@@ -9,6 +9,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { useSession } from "@/lib/session-context";
 import { ROLES } from "@/lib/permissions";
+import { CurrencyToggle } from "@/components/kit/CurrencyToggle";
 
 export function AppTopbar({ title, subtitle }: { title: string; subtitle?: string | undefined }) {
   const { session, user, organisation, organisations, switchOrganisation, signOut } = useSession();
@@ -31,6 +32,8 @@ export function AppTopbar({ title, subtitle }: { title: string; subtitle?: strin
           <span className="flex-1 text-left">Search or ask…</span>
           <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.65rem]">⌘K</kbd>
         </button>
+
+        <CurrencyToggle />
 
         {organisations.length > 0 && organisation ? (
           <DropdownMenu>
