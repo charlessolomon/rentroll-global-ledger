@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { SessionProvider } from "../lib/session-context";
+import { DisplayCurrencyProvider } from "../lib/display-currency";
 import { DevRoleSwitcher } from "../components/shell/DevRoleSwitcher";
 
 function NotFoundComponent() {
@@ -131,9 +132,11 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
-        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        <Outlet />
-        <DevRoleSwitcher />
+        <DisplayCurrencyProvider>
+          {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+          <Outlet />
+          <DevRoleSwitcher />
+        </DisplayCurrencyProvider>
       </SessionProvider>
     </QueryClientProvider>
   );
