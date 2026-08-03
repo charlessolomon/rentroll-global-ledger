@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { useSession } from "@/lib/session-context";
 import { ROLES } from "@/lib/permissions";
 
-export function AppTopbar({ title, subtitle }: { title: string; subtitle?: string }) {
+export function AppTopbar({ title, subtitle }: { title: string; subtitle?: string | undefined }) {
   const { session, user, organisation, organisations, switchOrganisation, signOut } = useSession();
   const navigate = useNavigate();
   const role = session ? ROLES[session.membership.roleKey] : null;
