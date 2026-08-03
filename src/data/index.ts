@@ -2,7 +2,7 @@
  * The FIRST access-control gate. Components never touch seed data directly —
  * every accessor takes the session and filters by organisation, then by scope.
  */
-import type { ID, Session } from "@/lib/permissions";
+import type { Session } from "@/lib/permissions";
 import { inScope, ROLES } from "@/lib/permissions";
 import type {
   Charge, ComplianceTask, Membership, Organisation, Party, Payment, Property, Tenancy, Unit, User, WorkOrder,
@@ -176,4 +176,3 @@ export function getHelpTerm(key: string) {
   return HELP_TERMS.find((h) => h.key === key);
 }
 
-export type { ID };

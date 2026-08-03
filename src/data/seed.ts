@@ -130,7 +130,7 @@ export const UNITS: Unit[] = [
 
 export const PARTIES: Party[] = [
   { id: "pa-tolu", organisationId: "org-ashgrove", userId: "u-tolu", name: "Tolu Adebayo", email: "tolu.adebayo@gmail.com", phone: "+1 832 555 0119", avatarUrl: avatar("tolu"), stage: "owner", country: "US", reportingCurrency: "USD", employer: "Baker Hughes, Houston" },
-  { id: "pa-funmi", organisationId: "org-ashgrove", userId: undefined as unknown as string, name: "Funmilayo Bakare", email: "funmi.bakare@yahoo.com", phone: "+234 805 331 0092", avatarUrl: avatar("funmi"), stage: "owner", country: "NG", reportingCurrency: "NGN" },
+  { id: "pa-funmi", organisationId: "org-ashgrove", name: "Funmilayo Bakare", email: "funmi.bakare@yahoo.com", phone: "+234 805 331 0092", avatarUrl: avatar("funmi"), stage: "owner", country: "NG", reportingCurrency: "NGN" },
   { id: "pa-chika", organisationId: "org-ashgrove", userId: "u-chika", name: "Chika Umeh", email: "chika.umeh@outlook.com", phone: "+234 812 908 4410", avatarUrl: avatar("chika"), stage: "tenant", country: "NG", employer: "Sterling Bank", monthlyIncome: { amount: 1650000, currency: "NGN" } },
   { id: "pa-ibrahim", organisationId: "org-ashgrove", name: "Ibrahim Suleiman", email: "i.suleiman@gmail.com", phone: "+234 806 442 7719", avatarUrl: avatar("ibrahim"), stage: "tenant", country: "NG", employer: "MTN Nigeria", monthlyIncome: { amount: 2100000, currency: "NGN" } },
   { id: "pa-jordan", organisationId: "org-ashgrove", name: "Jordan Reyes", email: "jordan.reyes@gmail.com", phone: "+1 713 555 0192", avatarUrl: avatar("jordan"), stage: "tenant", country: "US", employer: "Memorial Hermann", monthlyIncome: { amount: 7400, currency: "USD" } },
@@ -173,7 +173,7 @@ export const TENANCIES: Tenancy[] = [
 ];
 
 export const CHARGES: Charge[] = [
-  { id: "c-1", organisationId: "org-ashgrove", tenancyId: "t-ad1a", propertyIdRef: undefined, kind: "rent", label: "Annual rent 01 Nov 2025 – 31 Oct 2026", amount: { amount: 7200000, currency: "NGN" }, dueDate: "2025-11-01", periodStart: "2025-11-01", periodEnd: "2026-10-31", refundable: false, status: "paid", paidAmount: 7200000 } as unknown as Charge,
+  { id: "c-1", organisationId: "org-ashgrove", tenancyId: "t-ad1a", kind: "rent", label: "Annual rent 01 Nov 2025 – 31 Oct 2026", amount: { amount: 7200000, currency: "NGN" }, dueDate: "2025-11-01", periodStart: "2025-11-01", periodEnd: "2026-10-31", refundable: false, status: "paid", paidAmount: 7200000 },
   { id: "c-2", organisationId: "org-ashgrove", tenancyId: "t-ad1a", kind: "service_charge", feeTypeKey: "service_charge", label: "Service charge 2026", amount: { amount: 600000, currency: "NGN" }, dueDate: "2026-07-01", refundable: false, status: "overdue", paidAmount: 200000 },
   { id: "c-3", organisationId: "org-ashgrove", tenancyId: "t-lk1", kind: "rent", label: "Annual rent 15 Sep 2025 – 14 Sep 2026", amount: { amount: 12000000, currency: "NGN" }, dueDate: "2025-09-15", periodStart: "2025-09-15", periodEnd: "2026-09-14", refundable: false, status: "paid", paidAmount: 12000000 },
   { id: "c-4", organisationId: "org-ashgrove", tenancyId: "t-lk1", kind: "rent", label: "Annual rent 15 Sep 2026 – 14 Sep 2027", amount: { amount: 12600000, currency: "NGN" }, dueDate: "2026-09-15", periodStart: "2026-09-15", periodEnd: "2027-09-14", refundable: false, status: "due", paidAmount: 0 },
