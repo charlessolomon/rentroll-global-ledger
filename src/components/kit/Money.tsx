@@ -2,6 +2,7 @@ import { formatAmount, formatMoney } from "@/lib/money";
 import type { CurrencyTotal } from "@/lib/portfolio";
 import type { Money, RentCycle } from "@/types";
 import { CYCLE_LABEL } from "@/lib/money";
+import { useDisplayCurrency } from "@/lib/display-currency";
 import { cn } from "@/lib/utils";
 
 export function MoneyText({
@@ -13,6 +14,7 @@ export function MoneyText({
   className?: string;
   tone?: "default" | "paid" | "due" | "overdue" | "muted";
 }) {
+  const { view, converted } = useDisplayCurrency();
   const toneClass = {
     default: "",
     paid: "text-paid",
@@ -20,7 +22,15 @@ export function MoneyText({
     overdue: "text-overdue",
     muted: "text-muted-foreground",
   }[tone];
-  return <span className={cn("tabular", toneClass, className)}>{formatMoney(value)}</span>;
+  const shown = view(value);
+  return (
+    <span
+      className={cn("tabular", toneClass, converted(value) && "underline decoration-dotted decoration-muted-foreground underline-offset-4", className)}
+      title={converted(value) ? `Billed as ${formatMoney(value)}` : undefined}
+    >
+      {formatMoney(shown)}
+    </span>
+  );
 }
 
 export function RentText({
@@ -34,13 +44,13 @@ export function RentText({
 }) {
   return (
     <span className={cn("tabular", className)}>
-      {formatMoney(rent)}
+      <MoneyText value={rent} />
       <span className="ml-1 text-xs font-normal text-muted-foreground">{CYCLE_LABEL[cycle]}</span>
     </span>
   );
 }
 
-/** Multi-currency figure: NGN and USD stacked, never added together. */
+/** Multi-currency figure: NGN and USD stacked, never added together, unless a display currency is chosen. */
 export function CurrencyStack({
   totals,
   className,
@@ -52,10 +62,31 @@ export function CurrencyStack({
   tone?: "default" | "paid" | "due" | "overdue";
   emptyLabel?: string;
 }) {
+  const { display, view } = useDisplayCurrency();
   const toneClass = { default: "", paid: "text-paid", due: "text-due", overdue: "text-overdue" }[tone];
   if (totals.length === 0) {
     return <span className={cn("tabular text-muted-foreground", className)}>{emptyLabel}</span>;
   }
+
+  if (display !== "native") {
+    const combined = totals.reduce(
+      (sum, total) => sum + (view({ amount: total.amount, currency: total.currency })?.amount ?? 0),
+      0,
+    );
+    return (
+      <div className={cn("flex flex-col", className)}>
+        <span className={cn("tabular font-display font-semibold", toneClass)}>
+          {formatAmount(combined, display)}
+        </span>
+        {totals.length > 1 ? (
+          <span className="text-[0.7rem] font-normal text-muted-foreground">
+            {totals.map((t) => formatAmount(t.amount, t.currency)).join(" + ")}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className={cn("flex flex-col", className)}>
       {totals.map((total) => (
