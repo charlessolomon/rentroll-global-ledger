@@ -5,10 +5,10 @@
 import type { Session } from "@/lib/permissions";
 import { inScope, ROLES } from "@/lib/permissions";
 import type {
-  Charge, ComplianceTask, Membership, Organisation, Party, Payment, Property, Tenancy, Unit, User, WorkOrder,
+  Allocation, Charge, ComplianceTask, Membership, Organisation, Party, Payment, Property, Tenancy, Unit, User, WorkOrder,
 } from "@/types";
 import {
-  APPLICATIONS, AUDIT_ENTRIES, CHARGES, COMPLIANCE_TASKS, MEMBERSHIPS, ORGANISATIONS,
+  ALLOCATIONS, APPLICATIONS, AUDIT_ENTRIES, CHARGES, COMPLIANCE_TASKS, MEMBERSHIPS, ORGANISATIONS,
   OWNERSHIPS, PARTIES, PAYMENTS, PROPERTIES, TENANCIES, UNITS, USERS, VENDORS, WORK_ORDERS,
 } from "./seed";
 import { FEE_TYPES, HELP_TERMS, JURISDICTIONS } from "./jurisdictions";
