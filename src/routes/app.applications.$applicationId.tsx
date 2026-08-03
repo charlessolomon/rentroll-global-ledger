@@ -61,8 +61,8 @@ function ApplicationDetail() {
   const jurisdiction = property ? getJurisdiction(property.jurisdictionCode) : undefined;
 
   const rentPerMonth =
-    unit?.marketRent && unit.marketRentCycle
-      ? unit.marketRent.amount / cycleMonths(unit.marketRentCycle)
+    unit?.marketRent && unit.rentCycle
+      ? unit.marketRent.amount / cycleMonths(unit.rentCycle)
       : undefined;
   const income = party?.monthlyIncome;
   const incomeRatio =
@@ -128,8 +128,8 @@ function ApplicationDetail() {
                 <MoneyText value={income} />
               </Panel>
               <Panel label="Asking rent">
-                {unit?.marketRent && unit.marketRentCycle ? (
-                  <RentText rent={unit.marketRent} cycle={unit.marketRentCycle} />
+                {unit?.marketRent && unit.rentCycle ? (
+                  <RentText rent={unit.marketRent} cycle={unit.rentCycle} />
                 ) : (
                   <span className="text-muted-foreground">Not published</span>
                 )}
