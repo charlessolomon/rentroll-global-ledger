@@ -40,7 +40,7 @@ export const Route = createFileRoute("/app/money")({
       },
     ],
   }),
-  component: MoneyPage;
+  component: MoneyPage,
 });
 
 const BUCKET_LABEL: Record<string, string> = {
