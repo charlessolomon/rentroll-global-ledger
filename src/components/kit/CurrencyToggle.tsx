@@ -18,7 +18,7 @@ export function CurrencyToggle({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        "group relative flex h-9 items-center rounded-full border border-border bg-elevated p-0.5 shadow-plate",
+        "group relative flex h-9 shrink-0 items-center rounded-full border border-border bg-elevated p-0.5 shadow-plate",
         className,
       )}
       role="group"
@@ -48,7 +48,7 @@ export function CurrencyToggle({ className }: { className?: string }) {
             aria-pressed={active}
             title={option.hint}
             className={cn(
-              "focus-ringed relative z-10 flex h-8 items-center justify-center gap-1 rounded-full text-xs font-semibold transition-colors duration-200",
+              "focus-ringed relative z-10 flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full text-xs font-semibold transition-colors duration-200",
               option.value === "native" ? "w-22 px-3" : "w-10",
               active
                 ? "text-primary-foreground"
