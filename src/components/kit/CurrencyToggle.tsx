@@ -29,13 +29,13 @@ export function CurrencyToggle({ className }: { className?: string }) {
         aria-hidden
         className="absolute left-0.5 top-0.5 h-8 rounded-full bg-primary shadow-sm transition-all duration-300 ease-out"
         style={{
-          width: index === 0 ? "5.5rem" : "2.5rem",
+          width: index === 0 ? "6.5rem" : "2.5rem",
           transform:
             index === 0
               ? "translateX(0)"
               : index === 1
-                ? "translateX(5.5rem)"
-                : "translateX(8rem)",
+                ? "translateX(6.5rem)"
+                : "translateX(9rem)",
         }}
       />
       {OPTIONS.map((option) => {
@@ -54,7 +54,7 @@ export function CurrencyToggle({ className }: { className?: string }) {
                 ? "text-primary-foreground"
                 : "text-muted-foreground hover:text-foreground",
             )}
-            style={option.value === "native" ? { width: "5.5rem" } : { width: "2.5rem" }}
+            style={option.value === "native" ? { width: "6.5rem" } : { width: "2.5rem" }}
           >
             {option.value === "native" ? (
               active ? <Check className="h-3.5 w-3.5" /> : <Coins className="h-3.5 w-3.5" />
