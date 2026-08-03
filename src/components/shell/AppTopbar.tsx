@@ -1,0 +1,92 @@
+import { useNavigate } from "@tanstack/react-router";
+import { Building, ChevronsUpDown, LogOut, Search } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Badge } from "@/components/ui/badge";
+import { useSession } from "@/lib/session-context";
+import { ROLES } from "@/lib/permissions";
+
+export function AppTopbar({ title, subtitle }: { title: string; subtitle?: string | undefined }) {
+  const { session, user, organisation, organisations, switchOrganisation, signOut } = useSession();
+  const navigate = useNavigate();
+  const role = session ? ROLES[session.membership.roleKey] : null;
+
+  return (
+    <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-6 border-b border-border bg-surface/85 px-8 backdrop-blur">
+      <div className="min-w-0">
+        <h1 className="truncate text-lg font-semibold">{title}</h1>
+        {subtitle ? <p className="truncate text-xs text-muted-foreground">{subtitle}</p> : null}
+      </div>
+
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          className="focus-ringed flex h-9 w-64 items-center gap-2 rounded-md border border-border bg-elevated px-3 text-sm text-muted-foreground transition-colors hover:border-ring/50"
+        >
+          <Search className="h-3.5 w-3.5" />
+          <span className="flex-1 text-left">Search or ask…</span>
+          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.65rem]">⌘K</kbd>
+        </button>
+
+        {organisations.length > 0 && organisation ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="h-9 gap-2">
+                <Building className="h-3.5 w-3.5" />
+                <span className="max-w-[10rem] truncate">{organisation.name}</span>
+                <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuLabel>Organisations</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {organisations.map((org) => (
+                <DropdownMenuItem key={org.id} onSelect={() => switchOrganisation(org.id)}>
+                  <img src={org.logoUrl} alt="" className="mr-2 h-5 w-5 rounded object-cover" />
+                  <span className="flex-1 truncate">{org.name}</span>
+                  {org.id === organisation.id ? <Badge variant="secondary">Current</Badge> : null}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                Data never crosses organisations.
+              </p>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+
+        {user ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="focus-ringed flex items-center gap-2 rounded-full">
+                <Avatar className="h-9 w-9">
+                  <AvatarImage src={user.avatarUrl} alt={user.name} />
+                  <AvatarFallback>{user.name.slice(0, 2)}</AvatarFallback>
+                </Avatar>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuLabel className="space-y-0.5">
+                <div>{user.name}</div>
+                <div className="text-xs font-normal text-muted-foreground">{role?.label}</div>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => {
+                  signOut();
+                  void navigate({ to: "/" });
+                }}
+              >
+                <LogOut className="mr-2 h-4 w-4" /> Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </div>
+    </header>
+  );
+}

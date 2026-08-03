@@ -1,0 +1,109 @@
+import { Link, useRouterState } from "@tanstack/react-router";
+import {
+  Banknote, Building2, ClipboardList, FileText, Gauge, Hammer, Settings, ShieldCheck, Users,
+} from "lucide-react";
+import { RentrollWordmark } from "@/components/brand/Brand";
+import { useSession } from "@/lib/session-context";
+import { can } from "@/lib/permissions";
+import type { Permission } from "@/types";
+import { cn } from "@/lib/utils";
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof Gauge;
+  permission: Permission;
+  hint?: string;
+}
+
+const PRIMARY: NavItem[] = [
+  { to: "/app", label: "Dashboard", icon: Gauge, permission: "property.view" },
+  { to: "/app/properties", label: "Properties", icon: Building2, permission: "property.view" },
+  { to: "/app/tenancies", label: "Tenancies", icon: ClipboardList, permission: "tenancy.view" },
+  { to: "/app/money", label: "Money", icon: Banknote, permission: "payment.view" },
+  { to: "/app/applications", label: "Applications", icon: FileText, permission: "application.view" },
+  { to: "/app/maintenance", label: "Maintenance", icon: Hammer, permission: "workorder.view" },
+  { to: "/app/people", label: "People", icon: Users, permission: "property.view" },
+];
+
+const ADMIN: NavItem[] = [
+  { to: "/app/admin", label: "Administration", icon: ShieldCheck, permission: "org.settings" },
+  { to: "/app/settings", label: "Settings", icon: Settings, permission: "org.settings" },
+];
+
+export function AppSidebar() {
+  const { session, organisation } = useSession();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+
+  const visible = (items: NavItem[]) => items.filter((item) => can(session, item.permission));
+
+  const isActive = (to: string) => (to === "/app" ? pathname === "/app" : pathname.startsWith(to));
+
+  return (
+    <aside className="flex h-screen w-[248px] shrink-0 flex-col bg-sidebar text-sidebar-foreground">
+      <div className="flex h-16 items-center px-5 text-sidebar-foreground">
+        <RentrollWordmark />
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 pb-4">
+        <SectionLabel>Operations</SectionLabel>
+        <ul className="space-y-0.5">
+          {visible(PRIMARY).map((item) => (
+            <NavLink key={item.to} item={item} active={isActive(item.to)} />
+          ))}
+        </ul>
+
+        {visible(ADMIN).length > 0 && (
+          <>
+            <SectionLabel className="mt-6">Organisation</SectionLabel>
+            <ul className="space-y-0.5">
+              {visible(ADMIN).map((item) => (
+                <NavLink key={item.to} item={item} active={isActive(item.to)} />
+              ))}
+            </ul>
+          </>
+        )}
+      </nav>
+
+      {organisation ? (
+        <div className="border-t border-sidebar-border px-5 py-4 text-xs text-sidebar-foreground/70">
+          <div className="font-medium text-sidebar-foreground/90">{organisation.name}</div>
+          <div className="mt-0.5">{organisation.jurisdictions.join(" · ")}</div>
+        </div>
+      ) : null}
+    </aside>
+  );
+}
+
+function SectionLabel({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div
+      className={cn(
+        "px-2 pb-2 pt-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/45",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function NavLink({ item, active }: { item: NavItem; active: boolean }) {
+  const Icon = item.icon;
+  return (
+    <li>
+      <Link
+        to={item.to}
+        className={cn(
+          "focus-ringed group flex items-center gap-3 rounded-md px-2.5 py-2 text-sm transition-colors",
+          active
+            ? "bg-sidebar-accent text-sidebar-accent-foreground"
+            : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
+        )}
+      >
+        <Icon className={cn("h-4 w-4", active ? "text-sidebar-primary" : "opacity-70")} />
+        <span className="font-medium">{item.label}</span>
+      </Link>
+    </li>
+  );
+}
