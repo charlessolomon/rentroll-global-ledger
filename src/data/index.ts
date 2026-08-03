@@ -176,3 +176,36 @@ export function getHelpTerm(key: string) {
   return HELP_TERMS.find((h) => h.key === key);
 }
 
+
+// -------------------------------------------------- tenancy ledger accessors
+
+export function getTenancy(session: Session | null, tenancyId: string): Tenancy | undefined {
+  return listTenancies(session).find((t) => t.id === tenancyId);
+}
+
+export function listChargesForTenancy(session: Session | null, tenancyId: string): Charge[] {
+  if (!getTenancy(session, tenancyId)) return [];
+  return CHARGES.filter((c) => c.tenancyId === tenancyId).sort((a, b) =>
+    b.dueDate.localeCompare(a.dueDate),
+  );
+}
+
+export function listPaymentsForTenancy(session: Session | null, tenancyId: string): Payment[] {
+  if (!getTenancy(session, tenancyId)) return [];
+  return PAYMENTS.filter((p) => p.tenancyId === tenancyId).sort((a, b) =>
+    b.receivedOn.localeCompare(a.receivedOn),
+  );
+}
+
+export function listAllocations(session: Session | null): Allocation[] {
+  const paymentIds = new Set(listPayments(session).map((p) => p.id));
+  return ALLOCATIONS.filter((a) => paymentIds.has(a.paymentId));
+}
+
+export function getParty(session: Session | null, partyId: string): Party | undefined {
+  return listParties(session).find((p) => p.id === partyId);
+}
+
+export function getUnit(session: Session | null, unitId: string): Unit | undefined {
+  return listUnits(session).find((u) => u.id === unitId);
+}
