@@ -14,6 +14,7 @@ import { Route as AppRouteImport } from './routes/app'
 import { Route as AppIndexRouteImport } from './routes/app.index'
 import { Route as AppPropertiesRouteImport } from './routes/app.properties'
 import { Route as AppPropertiesIndexRouteImport } from './routes/app.properties.index'
+import { Route as AppPropertiesPropertyIdRouteImport } from './routes/app.properties.$propertyId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,17 +41,24 @@ const AppPropertiesIndexRoute = AppPropertiesIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppPropertiesRoute,
 } as any)
+const AppPropertiesPropertyIdRoute = AppPropertiesPropertyIdRouteImport.update({
+  id: '/$propertyId',
+  path: '/$propertyId',
+  getParentRoute: () => AppPropertiesRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/app': typeof AppRouteWithChildren
   '/app/properties': typeof AppPropertiesRouteWithChildren
   '/app/': typeof AppIndexRoute
+  '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/properties/': typeof AppPropertiesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/app': typeof AppIndexRoute
+  '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/properties': typeof AppPropertiesIndexRoute
 }
 export interface FileRoutesById {
@@ -59,15 +67,28 @@ export interface FileRoutesById {
   '/app': typeof AppRouteWithChildren
   '/app/properties': typeof AppPropertiesRouteWithChildren
   '/app/': typeof AppIndexRoute
+  '/app/properties/$propertyId': typeof AppPropertiesPropertyIdRoute
   '/app/properties/': typeof AppPropertiesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/app' | '/app/properties' | '/app/' | '/app/properties/'
+  fullPaths:
+    | '/'
+    | '/app'
+    | '/app/properties'
+    | '/app/'
+    | '/app/properties/$propertyId'
+    | '/app/properties/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/app' | '/app/properties'
+  to: '/' | '/app' | '/app/properties/$propertyId' | '/app/properties'
   id:
-    '__root__' | '/' | '/app' | '/app/properties' | '/app/' | '/app/properties/'
+    | '__root__'
+    | '/'
+    | '/app'
+    | '/app/properties'
+    | '/app/'
+    | '/app/properties/$propertyId'
+    | '/app/properties/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -112,14 +133,23 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppPropertiesIndexRouteImport
       parentRoute: typeof AppPropertiesRoute
     }
+    '/app/properties/$propertyId': {
+      id: '/app/properties/$propertyId'
+      path: '/$propertyId'
+      fullPath: '/app/properties/$propertyId'
+      preLoaderRoute: typeof AppPropertiesPropertyIdRouteImport
+      parentRoute: typeof AppPropertiesRoute
+    }
   }
 }
 
 interface AppPropertiesRouteChildren {
+  AppPropertiesPropertyIdRoute: typeof AppPropertiesPropertyIdRoute
   AppPropertiesIndexRoute: typeof AppPropertiesIndexRoute
 }
 
 const AppPropertiesRouteChildren: AppPropertiesRouteChildren = {
+  AppPropertiesPropertyIdRoute: AppPropertiesPropertyIdRoute,
   AppPropertiesIndexRoute: AppPropertiesIndexRoute,
 }
 
