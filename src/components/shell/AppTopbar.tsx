@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Bell, Building, ChevronsUpDown, LogOut, Search } from "lucide-react";
+import { Bell, Building, ChevronsUpDown, LogOut, Menu, Search } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
