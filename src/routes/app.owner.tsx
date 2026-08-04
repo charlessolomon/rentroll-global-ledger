@@ -146,7 +146,7 @@ function OwnerPortal() {
                     </div>
                   </dl>
                   <p className="mt-3 text-xs text-muted-foreground">
-                    Owned since {formatDate(share?.from ?? property.applicationSlug, jurisdiction?.dateFormat)}
+                    Owned since {share ? formatDate(share.from, jurisdiction?.dateFormat) : "-"}
                   </p>
                 </div>
               </div>
