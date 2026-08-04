@@ -1,11 +1,12 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
-  Banknote, Building2, ClipboardList, FileText, Gauge, Hammer, Settings, ShieldCheck, Users,
+  Banknote, Building2, ClipboardList, FileText, Gauge, Hammer, Home, KeyRound, Settings,
+  ShieldCheck, Users, Wrench,
 } from "lucide-react";
 import { RentrollWordmark } from "@/components/brand/Brand";
 import { useSession } from "@/lib/session-context";
 import { can } from "@/lib/permissions";
-import type { Permission } from "@/types";
+import type { Permission, RoleKey } from "@/types";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -14,7 +15,21 @@ interface NavItem {
   icon: typeof Gauge;
   permission: Permission;
   hint?: string;
+  /** When set, only these roles ever see the entry. */
+  roles?: RoleKey[];
 }
+
+const PERSONAL: NavItem[] = [
+  { to: "/app/portal", label: "My home", icon: Home, permission: "document.view", roles: ["tenant"] },
+  { to: "/app/owner", label: "My properties", icon: KeyRound, permission: "property.view", roles: ["owner"] },
+  {
+    to: "/app/field",
+    label: "My jobs",
+    icon: Wrench,
+    permission: "workorder.view",
+    roles: ["field", "vendor"],
+  },
+];
 
 const PRIMARY: NavItem[] = [
   { to: "/app", label: "Dashboard", icon: Gauge, permission: "property.view" },
@@ -34,10 +49,16 @@ const ADMIN: NavItem[] = [
 export function AppSidebar() {
   const { session, organisation } = useSession();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const roleKey = session?.membership.roleKey;
 
-  const visible = (items: NavItem[]) => items.filter((item) => can(session, item.permission));
+  const visible = (items: NavItem[]) =>
+    items.filter(
+      (item) =>
+        can(session, item.permission) && (!item.roles || (roleKey ? item.roles.includes(roleKey) : false)),
+    );
 
   const isActive = (to: string) => (to === "/app" ? pathname === "/app" : pathname.startsWith(to));
+
 
   return (
     <aside className="flex h-screen w-[248px] shrink-0 flex-col bg-sidebar text-sidebar-foreground">
