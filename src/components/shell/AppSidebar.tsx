@@ -46,7 +46,13 @@ const ADMIN: NavItem[] = [
   { to: "/app/settings", label: "Settings", icon: Settings, permission: "org.settings" },
 ];
 
-export function AppSidebar() {
+export function AppSidebar({
+  className,
+  onNavigate,
+}: {
+  className?: string;
+  onNavigate?: () => void;
+}) {
   const { session, organisation } = useSession();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const roleKey = session?.membership.roleKey;
@@ -61,10 +67,15 @@ export function AppSidebar() {
 
   const personal = visible(PERSONAL);
 
-
-
   return (
-    <aside className="flex h-screen w-[248px] shrink-0 flex-col bg-sidebar text-sidebar-foreground">
+    <aside
+      onClick={onNavigate}
+      className={cn(
+        "flex h-screen w-[248px] shrink-0 flex-col bg-sidebar text-sidebar-foreground",
+        className,
+      )}
+    >
+
       <div className="flex h-16 items-center px-5 text-sidebar-foreground">
         <RentrollWordmark />
       </div>
