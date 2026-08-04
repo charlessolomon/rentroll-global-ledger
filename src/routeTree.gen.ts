@@ -16,6 +16,7 @@ import { Route as AppApplicationsRouteImport } from './routes/app.applications'
 import { Route as AppMaintenanceRouteImport } from './routes/app.maintenance'
 import { Route as AppMoneyRouteImport } from './routes/app.money'
 import { Route as AppPeopleRouteImport } from './routes/app.people'
+import { Route as AppPortalRouteImport } from './routes/app.portal'
 import { Route as AppPropertiesRouteImport } from './routes/app.properties'
 import { Route as AppTenanciesRouteImport } from './routes/app.tenancies'
 import { Route as AppApplicationsIndexRouteImport } from './routes/app.applications.index'
@@ -60,6 +61,11 @@ const AppMoneyRoute = AppMoneyRouteImport.update({
 const AppPeopleRoute = AppPeopleRouteImport.update({
   id: '/people',
   path: '/people',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPortalRoute = AppPortalRouteImport.update({
+  id: '/portal',
+  path: '/portal',
   getParentRoute: () => AppRoute,
 } as any)
 const AppPropertiesRoute = AppPropertiesRouteImport.update({
@@ -122,6 +128,7 @@ export interface FileRoutesByFullPath {
   '/app/maintenance': typeof AppMaintenanceRouteWithChildren
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
+  '/app/portal': typeof AppPortalRoute
   '/app/properties': typeof AppPropertiesRouteWithChildren
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/app/': typeof AppIndexRoute
@@ -138,6 +145,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
+  '/app/portal': typeof AppPortalRoute
   '/app': typeof AppIndexRoute
   '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
   '/app/maintenance/$workOrderId': typeof AppMaintenanceWorkOrderIdRoute
@@ -156,6 +164,7 @@ export interface FileRoutesById {
   '/app/maintenance': typeof AppMaintenanceRouteWithChildren
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
+  '/app/portal': typeof AppPortalRoute
   '/app/properties': typeof AppPropertiesRouteWithChildren
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/app/': typeof AppIndexRoute
@@ -177,6 +186,7 @@ export interface FileRouteTypes {
     | '/app/maintenance'
     | '/app/money'
     | '/app/people'
+    | '/app/portal'
     | '/app/properties'
     | '/app/tenancies'
     | '/app/'
@@ -193,6 +203,7 @@ export interface FileRouteTypes {
     | '/'
     | '/app/money'
     | '/app/people'
+    | '/app/portal'
     | '/app'
     | '/app/applications/$applicationId'
     | '/app/maintenance/$workOrderId'
@@ -210,6 +221,7 @@ export interface FileRouteTypes {
     | '/app/maintenance'
     | '/app/money'
     | '/app/people'
+    | '/app/portal'
     | '/app/properties'
     | '/app/tenancies'
     | '/app/'
@@ -277,6 +289,13 @@ declare module '@tanstack/react-router' {
       path: '/people'
       fullPath: '/app/people'
       preLoaderRoute: typeof AppPeopleRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/portal': {
+      id: '/app/portal'
+      path: '/portal'
+      fullPath: '/app/portal'
+      preLoaderRoute: typeof AppPortalRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/properties': {
@@ -413,6 +432,7 @@ interface AppRouteChildren {
   AppMaintenanceRoute: typeof AppMaintenanceRouteWithChildren
   AppMoneyRoute: typeof AppMoneyRoute
   AppPeopleRoute: typeof AppPeopleRoute
+  AppPortalRoute: typeof AppPortalRoute
   AppPropertiesRoute: typeof AppPropertiesRouteWithChildren
   AppTenanciesRoute: typeof AppTenanciesRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
@@ -423,6 +443,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppMaintenanceRoute: AppMaintenanceRouteWithChildren,
   AppMoneyRoute: AppMoneyRoute,
   AppPeopleRoute: AppPeopleRoute,
+  AppPortalRoute: AppPortalRoute,
   AppPropertiesRoute: AppPropertiesRouteWithChildren,
   AppTenanciesRoute: AppTenanciesRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
@@ -437,13 +458,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
