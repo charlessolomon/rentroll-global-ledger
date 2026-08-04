@@ -209,3 +209,11 @@ export function getParty(session: Session | null, partyId: string): Party | unde
 export function getUnit(session: Session | null, unitId: string): Unit | undefined {
   return listUnits(session).find((u) => u.id === unitId);
 }
+
+/** The party record behind the signed in user, used by the tenant and owner interfaces. */
+export function getPartyForSession(session: Session | null): Party | undefined {
+  if (!session) return undefined;
+  return PARTIES.find(
+    (p) => p.userId === session.userId && p.organisationId === session.organisationId,
+  );
+}
