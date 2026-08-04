@@ -33,6 +33,32 @@ export function AppTopbar({ title, subtitle }: { title: string; subtitle?: strin
           <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.65rem]">⌘K</kbd>
         </button>
 
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="relative h-9 w-9 p-0">
+              <Bell className="h-4 w-4" />
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-overdue" />
+              <span className="sr-only">Notifications</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-80">
+            <DropdownMenuLabel>Needing your attention</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {NOTIFICATIONS.map((note) => (
+              <DropdownMenuItem key={note.title} className="flex-col items-start gap-0.5 py-2">
+                <span className="text-sm font-medium">{note.title}</span>
+                <span className="text-xs text-muted-foreground">{note.detail}</span>
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => navigate({ to: "/app/settings" })}>
+              Notification settings
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+
+
         <CurrencyToggle />
 
         {organisations.length > 0 && organisation ? (
