@@ -71,7 +71,7 @@ function AdminPage() {
       </div>
 
       <Tabs defaultValue="people" className="mt-6">
-        <TabsList>
+        <TabsList className="w-full justify-start overflow-x-auto">
           <TabsTrigger value="people">
             <Users className="mr-1.5 h-4 w-4" /> People and roles
           </TabsTrigger>

@@ -109,7 +109,7 @@ function PropertyDetail() {
           </div>
 
           <Tabs defaultValue="units">
-            <TabsList>
+            <TabsList className="w-full justify-start overflow-x-auto">
               <TabsTrigger value="units">Units</TabsTrigger>
               <TabsTrigger value="tenancies">Tenancies</TabsTrigger>
               <TabsTrigger value="about">About</TabsTrigger>

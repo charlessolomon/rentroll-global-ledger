@@ -149,7 +149,7 @@ function MoneyPage() {
 
       <Tabs defaultValue="charges" className="mt-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
+          <TabsList className="w-full justify-start overflow-x-auto">
             <TabsTrigger value="charges">Open charges</TabsTrigger>
             <TabsTrigger value="payments">Payments received</TabsTrigger>
           </TabsList>
