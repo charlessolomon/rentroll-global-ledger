@@ -71,7 +71,8 @@ function AdminPage() {
       </div>
 
       <Tabs defaultValue="people" className="mt-6">
-        <TabsList className="w-full justify-start overflow-x-auto">
+        <div className="-mx-1 overflow-x-auto px-1 pb-1">
+<TabsList className="w-max justify-start">
           <TabsTrigger value="people">
             <Users className="mr-1.5 h-4 w-4" /> People and roles
           </TabsTrigger>
@@ -85,6 +86,7 @@ function AdminPage() {
             <History className="mr-1.5 h-4 w-4" /> Audit log
           </TabsTrigger>
         </TabsList>
+</div>
 
         <TabsContent value="people" className="mt-4">
           <div className="overflow-hidden rounded-xl border border-border bg-card shadow-plate">

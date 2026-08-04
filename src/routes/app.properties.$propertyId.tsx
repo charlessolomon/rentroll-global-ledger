@@ -109,11 +109,13 @@ function PropertyDetail() {
           </div>
 
           <Tabs defaultValue="units">
-            <TabsList className="w-full justify-start overflow-x-auto">
+            <div className="-mx-1 overflow-x-auto px-1 pb-1">
+<TabsList className="w-max justify-start">
               <TabsTrigger value="units">Units</TabsTrigger>
               <TabsTrigger value="tenancies">Tenancies</TabsTrigger>
               <TabsTrigger value="about">About</TabsTrigger>
             </TabsList>
+</div>
 
             <TabsContent value="units" className="mt-4">
               {units.length === 0 ? (

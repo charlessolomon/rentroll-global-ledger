@@ -122,11 +122,13 @@ function TenancyDetail() {
           </div>
 
           <Tabs defaultValue="charges">
-            <TabsList className="w-full justify-start overflow-x-auto">
+            <div className="-mx-1 overflow-x-auto px-1 pb-1">
+<TabsList className="w-max justify-start">
               <TabsTrigger value="charges">Charge schedule</TabsTrigger>
               <TabsTrigger value="payments">Payments</TabsTrigger>
               <TabsTrigger value="terms">Terms</TabsTrigger>
             </TabsList>
+</div>
 
             <TabsContent value="charges" className="mt-4">
               {charges.length === 0 ? (
