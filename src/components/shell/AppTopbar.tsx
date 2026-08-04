@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Building, ChevronsUpDown, LogOut, Search } from "lucide-react";
+import { Bell, Building, ChevronsUpDown, LogOut, Search } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,6 +10,13 @@ import { Badge } from "@/components/ui/badge";
 import { useSession } from "@/lib/session-context";
 import { ROLES } from "@/lib/permissions";
 import { CurrencyToggle } from "@/components/kit/CurrencyToggle";
+
+const NOTIFICATIONS = [
+  { title: "Rent 12 days late at Lekki Court 4B", detail: "Chika Okoye, reminder last sent on WhatsApp" },
+  { title: "Stamp duty overdue on a Lagos tenancy", detail: "Filing was due on 20 Jul 2026" },
+  { title: "Tenancy ending in 46 days", detail: "Brickell 1802, notice period has started" },
+  { title: "Emergency repair reported", detail: "Water leak at Adeniyi Terrace, no vendor assigned" },
+];
 
 export function AppTopbar({ title, subtitle }: { title: string; subtitle?: string | undefined }) {
   const { session, user, organisation, organisations, switchOrganisation, signOut } = useSession();
