@@ -21,6 +21,7 @@ import { Route as AppOwnerRouteImport } from './routes/app.owner'
 import { Route as AppPeopleRouteImport } from './routes/app.people'
 import { Route as AppPortalRouteImport } from './routes/app.portal'
 import { Route as AppPropertiesRouteImport } from './routes/app.properties'
+import { Route as AppSettingsRouteImport } from './routes/app.settings'
 import { Route as AppTenanciesRouteImport } from './routes/app.tenancies'
 import { Route as AppApplicationsIndexRouteImport } from './routes/app.applications.index'
 import { Route as AppApplicationsApplicationIdRouteImport } from './routes/app.applications.$applicationId'
@@ -91,6 +92,11 @@ const AppPropertiesRoute = AppPropertiesRouteImport.update({
   path: '/properties',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppTenanciesRoute = AppTenanciesRouteImport.update({
   id: '/tenancies',
   path: '/tenancies',
@@ -151,6 +157,7 @@ export interface FileRoutesByFullPath {
   '/app/people': typeof AppPeopleRoute
   '/app/portal': typeof AppPortalRoute
   '/app/properties': typeof AppPropertiesRouteWithChildren
+  '/app/settings': typeof AppSettingsRoute
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/app/': typeof AppIndexRoute
   '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
@@ -170,6 +177,7 @@ export interface FileRoutesByTo {
   '/app/owner': typeof AppOwnerRoute
   '/app/people': typeof AppPeopleRoute
   '/app/portal': typeof AppPortalRoute
+  '/app/settings': typeof AppSettingsRoute
   '/app': typeof AppIndexRoute
   '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
   '/app/maintenance/$workOrderId': typeof AppMaintenanceWorkOrderIdRoute
@@ -193,6 +201,7 @@ export interface FileRoutesById {
   '/app/people': typeof AppPeopleRoute
   '/app/portal': typeof AppPortalRoute
   '/app/properties': typeof AppPropertiesRouteWithChildren
+  '/app/settings': typeof AppSettingsRoute
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/app/': typeof AppIndexRoute
   '/app/applications/$applicationId': typeof AppApplicationsApplicationIdRoute
@@ -218,6 +227,7 @@ export interface FileRouteTypes {
     | '/app/people'
     | '/app/portal'
     | '/app/properties'
+    | '/app/settings'
     | '/app/tenancies'
     | '/app/'
     | '/app/applications/$applicationId'
@@ -237,6 +247,7 @@ export interface FileRouteTypes {
     | '/app/owner'
     | '/app/people'
     | '/app/portal'
+    | '/app/settings'
     | '/app'
     | '/app/applications/$applicationId'
     | '/app/maintenance/$workOrderId'
@@ -259,6 +270,7 @@ export interface FileRouteTypes {
     | '/app/people'
     | '/app/portal'
     | '/app/properties'
+    | '/app/settings'
     | '/app/tenancies'
     | '/app/'
     | '/app/applications/$applicationId'
@@ -360,6 +372,13 @@ declare module '@tanstack/react-router' {
       path: '/properties'
       fullPath: '/app/properties'
       preLoaderRoute: typeof AppPropertiesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/settings': {
+      id: '/app/settings'
+      path: '/settings'
+      fullPath: '/app/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/tenancies': {
@@ -494,6 +513,7 @@ interface AppRouteChildren {
   AppPeopleRoute: typeof AppPeopleRoute
   AppPortalRoute: typeof AppPortalRoute
   AppPropertiesRoute: typeof AppPropertiesRouteWithChildren
+  AppSettingsRoute: typeof AppSettingsRoute
   AppTenanciesRoute: typeof AppTenanciesRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
 }
@@ -508,6 +528,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppPeopleRoute: AppPeopleRoute,
   AppPortalRoute: AppPortalRoute,
   AppPropertiesRoute: AppPropertiesRouteWithChildren,
+  AppSettingsRoute: AppSettingsRoute,
   AppTenanciesRoute: AppTenanciesRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
 }

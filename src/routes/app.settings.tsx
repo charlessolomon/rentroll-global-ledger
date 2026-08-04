@@ -12,7 +12,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { listJurisdictionsFor } from "@/data";
-import { FX_RATE_NOTE } from "@/lib/money";
 import { useSession } from "@/lib/session-context";
 
 export const Route = createFileRoute("/app/settings")({
@@ -70,7 +69,7 @@ function SettingsPage() {
                 <Field label="Country of registration" defaultValue={organisation?.country ?? ""} />
                 <Field label="Reporting currency" defaultValue={organisation?.reportingCurrency ?? ""} />
               </div>
-              <p className="mt-3 text-xs text-muted-foreground">{FX_RATE_NOTE}</p>
+              <p className="mt-3 text-xs text-muted-foreground">Naira and dollar figures are kept apart. A display currency in the top bar converts for reading only, and the rate used is shown on hover.</p>
               <Button size="sm" className="mt-4">
                 Save organisation
               </Button>
