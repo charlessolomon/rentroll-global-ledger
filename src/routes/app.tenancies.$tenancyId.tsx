@@ -97,7 +97,7 @@ function TenancyDetail() {
     >
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <div className="space-y-6">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatTile label="Contracted rent" footnote={`Deposit held ${formatMoney(tenancy.depositHeld)}`}>
               <RentText rent={tenancy.rent} cycle={tenancy.rentCycle} className="text-xl font-display font-semibold" />
             </StatTile>

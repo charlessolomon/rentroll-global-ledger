@@ -80,7 +80,7 @@ function OwnerPortal() {
         </>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatTile label="Buildings owned" footnote={`${units.length} units in total`}>
           {owned.length}
         </StatTile>
@@ -125,7 +125,7 @@ function OwnerPortal() {
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {property.city}, {property.region} · {jurisdiction?.label ?? property.jurisdictionCode}
                   </p>
-                  <dl className="mt-4 grid grid-cols-3 gap-3 text-sm">
+                  <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 text-sm">
                     <div>
                       <dt className="text-[0.68rem] uppercase tracking-[0.12em] text-muted-foreground">Units</dt>
                       <dd className="mt-1 font-medium">

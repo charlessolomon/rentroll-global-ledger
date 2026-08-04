@@ -91,7 +91,7 @@ function MoneyPage() {
       title="Money"
       subtitle="Naira and dollars tracked side by side, never summed together"
     >
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <StatTile label="Balance owing" footnote={`${open.length} open charges`}>
           <CurrencyStack totals={balanceOf(charges)} tone="due" className="text-2xl" emptyLabel="Clear" />
         </StatTile>

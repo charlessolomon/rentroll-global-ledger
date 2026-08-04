@@ -94,7 +94,7 @@ function PropertyDetail() {
             alt={`${property.name}, ${property.city}`}
           />
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatTile label="Occupancy" footnote={`${summary.occupancy.vacant} vacant · ${summary.occupancy.notice} on notice`}>
               <span className="tabular font-display font-semibold">
                 {Math.round(summary.occupancy.rate * 100)}%
