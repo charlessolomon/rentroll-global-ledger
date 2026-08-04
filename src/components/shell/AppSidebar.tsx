@@ -59,6 +59,9 @@ export function AppSidebar() {
 
   const isActive = (to: string) => (to === "/app" ? pathname === "/app" : pathname.startsWith(to));
 
+  const personal = visible(PERSONAL);
+
+
 
   return (
     <aside className="flex h-screen w-[248px] shrink-0 flex-col bg-sidebar text-sidebar-foreground">
