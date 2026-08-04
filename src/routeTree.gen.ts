@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as AppIndexRouteImport } from './routes/app.index'
+import { Route as AppAdminRouteImport } from './routes/app.admin'
 import { Route as AppApplicationsRouteImport } from './routes/app.applications'
 import { Route as AppFieldRouteImport } from './routes/app.field'
 import { Route as AppMaintenanceRouteImport } from './routes/app.maintenance'
@@ -43,6 +44,11 @@ const AppRoute = AppRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdminRoute = AppAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => AppRoute,
 } as any)
 const AppApplicationsRoute = AppApplicationsRouteImport.update({
@@ -136,6 +142,7 @@ const AppTenanciesTenancyIdRoute = AppTenanciesTenancyIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/app': typeof AppRouteWithChildren
+  '/app/admin': typeof AppAdminRoute
   '/app/applications': typeof AppApplicationsRouteWithChildren
   '/app/field': typeof AppFieldRoute
   '/app/maintenance': typeof AppMaintenanceRouteWithChildren
@@ -157,6 +164,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/app/admin': typeof AppAdminRoute
   '/app/field': typeof AppFieldRoute
   '/app/money': typeof AppMoneyRoute
   '/app/owner': typeof AppOwnerRoute
@@ -176,6 +184,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/app': typeof AppRouteWithChildren
+  '/app/admin': typeof AppAdminRoute
   '/app/applications': typeof AppApplicationsRouteWithChildren
   '/app/field': typeof AppFieldRoute
   '/app/maintenance': typeof AppMaintenanceRouteWithChildren
@@ -200,6 +209,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/app'
+    | '/app/admin'
     | '/app/applications'
     | '/app/field'
     | '/app/maintenance'
@@ -221,6 +231,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/app/admin'
     | '/app/field'
     | '/app/money'
     | '/app/owner'
@@ -239,6 +250,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/app'
+    | '/app/admin'
     | '/app/applications'
     | '/app/field'
     | '/app/maintenance'
@@ -285,6 +297,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/app/'
       preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/admin': {
+      id: '/app/admin'
+      path: '/admin'
+      fullPath: '/app/admin'
+      preLoaderRoute: typeof AppAdminRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/applications': {
@@ -466,6 +485,7 @@ const AppTenanciesRouteWithChildren = AppTenanciesRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
+  AppAdminRoute: typeof AppAdminRoute
   AppApplicationsRoute: typeof AppApplicationsRouteWithChildren
   AppFieldRoute: typeof AppFieldRoute
   AppMaintenanceRoute: typeof AppMaintenanceRouteWithChildren
@@ -479,6 +499,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAdminRoute: AppAdminRoute,
   AppApplicationsRoute: AppApplicationsRouteWithChildren,
   AppFieldRoute: AppFieldRoute,
   AppMaintenanceRoute: AppMaintenanceRouteWithChildren,
