@@ -67,12 +67,26 @@ export function AppSidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-4">
-        <SectionLabel>Operations</SectionLabel>
-        <ul className="space-y-0.5">
-          {visible(PRIMARY).map((item) => (
-            <NavLink key={item.to} item={item} active={isActive(item.to)} />
-          ))}
-        </ul>
+        {personal.length > 0 ? (
+          <>
+            <SectionLabel>Yours</SectionLabel>
+            <ul className="space-y-0.5">
+              {personal.map((item) => (
+                <NavLink key={item.to} item={item} active={isActive(item.to)} />
+              ))}
+            </ul>
+          </>
+        ) : (
+          <>
+            <SectionLabel>Operations</SectionLabel>
+            <ul className="space-y-0.5">
+              {visible(PRIMARY).map((item) => (
+                <NavLink key={item.to} item={item} active={isActive(item.to)} />
+              ))}
+            </ul>
+          </>
+        )}
+
 
         {visible(ADMIN).length > 0 && (
           <>
