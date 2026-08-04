@@ -103,9 +103,18 @@ function SignIn() {
           </ul>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          Rentroll is the ledger, never the wallet. Funds settle directly to your own processor.
-        </p>
+        <div className="space-y-2 text-xs text-muted-foreground">
+          <p>Rentroll is the ledger, never the wallet. Funds settle directly to your own processor.</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Link to="/terms" className="hover:text-foreground">
+              Terms of use
+            </Link>
+            <Link to="/privacy" className="hover:text-foreground">
+              Privacy policy
+            </Link>
+          </div>
+        </div>
+
       </section>
 
       <section className="relative hidden overflow-hidden bg-sidebar lg:block">
