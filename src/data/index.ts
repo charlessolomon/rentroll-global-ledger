@@ -217,3 +217,9 @@ export function getPartyForSession(session: Session | null): Party | undefined {
     (p) => p.userId === session.userId && p.organisationId === session.organisationId,
   );
 }
+
+/** Every membership inside the signed in organisation, for the Administration screen. */
+export function listMembershipsForOrganisation(session: Session | null): Membership[] {
+  if (!session) return [];
+  return MEMBERSHIPS.filter((m) => m.organisationId === session.organisationId);
+}
