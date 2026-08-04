@@ -114,12 +114,23 @@ export function AppSidebar({
         )}
       </nav>
 
-      {organisation ? (
-        <div className="border-t border-sidebar-border px-5 py-4 text-xs text-sidebar-foreground/70">
-          <div className="font-medium text-sidebar-foreground/90">{organisation.name}</div>
-          <div className="mt-0.5">{organisation.jurisdictions.join(" · ")}</div>
+      <div className="border-t border-sidebar-border px-5 py-4 text-xs text-sidebar-foreground/70">
+        {organisation ? (
+          <>
+            <div className="font-medium text-sidebar-foreground/90">{organisation.name}</div>
+            <div className="mt-0.5">{organisation.jurisdictions.join(" · ")}</div>
+          </>
+        ) : null}
+        <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-sidebar-foreground/55">
+          <Link to="/terms" className="hover:text-sidebar-foreground">
+            Terms
+          </Link>
+          <Link to="/privacy" className="hover:text-sidebar-foreground">
+            Privacy
+          </Link>
         </div>
-      ) : null}
+      </div>
+
     </aside>
   );
 }
