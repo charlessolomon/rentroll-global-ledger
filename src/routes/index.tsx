@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { ArrowRight, Building2, Globe2, ShieldCheck } from "lucide-react";
 import { RentrollWordmark } from "@/components/brand/Brand";
@@ -43,7 +43,7 @@ function SignIn() {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-      <section className="flex flex-col justify-between px-8 py-10 lg:px-16">
+      <section className="flex flex-col justify-between px-5 py-8 sm:px-8 sm:py-10 lg:px-16">
         <RentrollWordmark />
 
         <div className="mx-auto w-full max-w-sm py-12">
@@ -103,9 +103,18 @@ function SignIn() {
           </ul>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          Rentroll is the ledger, never the wallet. Funds settle directly to your own processor.
-        </p>
+        <div className="space-y-2 text-xs text-muted-foreground">
+          <p>Rentroll is the ledger, never the wallet. Funds settle directly to your own processor.</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Link to="/terms" className="hover:text-foreground">
+              Terms of use
+            </Link>
+            <Link to="/privacy" className="hover:text-foreground">
+              Privacy policy
+            </Link>
+          </div>
+        </div>
+
       </section>
 
       <section className="relative hidden overflow-hidden bg-sidebar lg:block">

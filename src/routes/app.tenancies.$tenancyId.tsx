@@ -97,7 +97,7 @@ function TenancyDetail() {
     >
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <div className="space-y-6">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatTile label="Contracted rent" footnote={`Deposit held ${formatMoney(tenancy.depositHeld)}`}>
               <RentText rent={tenancy.rent} cycle={tenancy.rentCycle} className="text-xl font-display font-semibold" />
             </StatTile>
@@ -122,11 +122,13 @@ function TenancyDetail() {
           </div>
 
           <Tabs defaultValue="charges">
-            <TabsList>
+            <div className="-mx-1 overflow-x-auto px-1 pb-1">
+<TabsList className="w-max justify-start">
               <TabsTrigger value="charges">Charge schedule</TabsTrigger>
               <TabsTrigger value="payments">Payments</TabsTrigger>
               <TabsTrigger value="terms">Terms</TabsTrigger>
             </TabsList>
+</div>
 
             <TabsContent value="charges" className="mt-4">
               {charges.length === 0 ? (

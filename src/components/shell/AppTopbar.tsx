@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Bell, Building, ChevronsUpDown, LogOut, Search } from "lucide-react";
+import { Bell, Building, ChevronsUpDown, LogOut, Menu, Search } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,27 +18,49 @@ const NOTIFICATIONS = [
   { title: "Emergency repair reported", detail: "Water leak at Adeniyi Terrace, no vendor assigned" },
 ];
 
-export function AppTopbar({ title, subtitle }: { title: string; subtitle?: string | undefined }) {
+export function AppTopbar({
+  title,
+  subtitle,
+  onOpenMenu,
+}: {
+  title: string;
+  subtitle?: string | undefined;
+  onOpenMenu?: () => void;
+}) {
   const { session, user, organisation, organisations, switchOrganisation, signOut } = useSession();
   const navigate = useNavigate();
   const role = session ? ROLES[session.membership.roleKey] : null;
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-6 border-b border-border bg-surface/85 px-8 backdrop-blur">
-      <div className="min-w-0">
-        <h1 className="truncate text-lg font-semibold">{title}</h1>
-        {subtitle ? <p className="truncate text-xs text-muted-foreground">{subtitle}</p> : null}
+    <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-border bg-surface/85 px-4 backdrop-blur sm:gap-6 sm:px-6 lg:px-8">
+      <div className="flex min-w-0 items-center gap-2">
+        {onOpenMenu ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 w-9 shrink-0 p-0 lg:hidden"
+            onClick={onOpenMenu}
+          >
+            <Menu className="h-4 w-4" />
+            <span className="sr-only">Open navigation</span>
+          </Button>
+        ) : null}
+        <div className="min-w-0">
+          <h1 className="truncate text-base font-semibold sm:text-lg">{title}</h1>
+          {subtitle ? <p className="truncate text-xs text-muted-foreground">{subtitle}</p> : null}
+        </div>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 sm:gap-3">
         <button
           type="button"
-          className="focus-ringed flex h-9 w-64 items-center gap-2 rounded-md border border-border bg-elevated px-3 text-sm text-muted-foreground transition-colors hover:border-ring/50"
+          className="focus-ringed hidden h-9 w-64 items-center gap-2 rounded-md border border-border bg-elevated px-3 text-sm text-muted-foreground transition-colors hover:border-ring/50 xl:flex"
         >
           <Search className="h-3.5 w-3.5" />
           <span className="flex-1 text-left">Search or ask…</span>
           <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.65rem]">⌘K</kbd>
         </button>
+
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -66,12 +88,15 @@ export function AppTopbar({ title, subtitle }: { title: string; subtitle?: strin
 
 
 
-        <CurrencyToggle />
+        <div className="hidden md:block">
+          <CurrencyToggle />
+        </div>
 
         {organisations.length > 0 && organisation ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 gap-2">
+              <Button variant="outline" size="sm" className="hidden h-9 gap-2 sm:flex">
+
                 <Building className="h-3.5 w-3.5" />
                 <span className="max-w-[10rem] truncate">{organisation.name}</span>
                 <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" />

@@ -94,7 +94,7 @@ function PropertyDetail() {
             alt={`${property.name}, ${property.city}`}
           />
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatTile label="Occupancy" footnote={`${summary.occupancy.vacant} vacant · ${summary.occupancy.notice} on notice`}>
               <span className="tabular font-display font-semibold">
                 {Math.round(summary.occupancy.rate * 100)}%
@@ -109,11 +109,13 @@ function PropertyDetail() {
           </div>
 
           <Tabs defaultValue="units">
-            <TabsList>
+            <div className="-mx-1 overflow-x-auto px-1 pb-1">
+<TabsList className="w-max justify-start">
               <TabsTrigger value="units">Units</TabsTrigger>
               <TabsTrigger value="tenancies">Tenancies</TabsTrigger>
               <TabsTrigger value="about">About</TabsTrigger>
             </TabsList>
+</div>
 
             <TabsContent value="units" className="mt-4">
               {units.length === 0 ? (

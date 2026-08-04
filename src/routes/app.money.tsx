@@ -91,7 +91,7 @@ function MoneyPage() {
       title="Money"
       subtitle="Naira and dollars tracked side by side, never summed together"
     >
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <StatTile label="Balance owing" footnote={`${open.length} open charges`}>
           <CurrencyStack totals={balanceOf(charges)} tone="due" className="text-2xl" emptyLabel="Clear" />
         </StatTile>
@@ -149,10 +149,12 @@ function MoneyPage() {
 
       <Tabs defaultValue="charges" className="mt-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
+          <div className="-mx-1 overflow-x-auto px-1 pb-1">
+<TabsList className="w-max justify-start">
             <TabsTrigger value="charges">Open charges</TabsTrigger>
             <TabsTrigger value="payments">Payments received</TabsTrigger>
           </TabsList>
+</div>
           <Select value={kind} onValueChange={setKind}>
             <SelectTrigger className="w-[180px]" aria-label="Filter by charge kind">
               <SelectValue />
