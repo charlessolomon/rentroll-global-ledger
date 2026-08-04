@@ -88,12 +88,15 @@ export function AppTopbar({
 
 
 
-        <CurrencyToggle />
+        <div className="hidden md:block">
+          <CurrencyToggle />
+        </div>
 
         {organisations.length > 0 && organisation ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 gap-2">
+              <Button variant="outline" size="sm" className="hidden h-9 gap-2 sm:flex">
+
                 <Building className="h-3.5 w-3.5" />
                 <span className="max-w-[10rem] truncate">{organisation.name}</span>
                 <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" />
