@@ -1,0 +1,4 @@
+# Supabase CLI local state — machine-specific, never shared.
+.branches
+.temp
+.env

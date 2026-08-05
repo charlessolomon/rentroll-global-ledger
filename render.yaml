@@ -1,0 +1,89 @@
+# =============================================================================
+# Render blueprint — Rentroll API
+#
+# No Dockerfile. This is a plain Node 22 service and Render's native runtime
+# builds it directly; a container would add a build step and buy nothing.
+#
+# Secrets are declared with `sync: false`, which means Render prompts for them
+# once at blueprint apply and never stores them in this file. Nothing secret
+# belongs in here — it is committed.
+# =============================================================================
+
+services:
+  - type: web
+    name: rentroll-api
+    runtime: node
+    # eu-west-2 (London) is where the Supabase project lives; Frankfurt is the
+    # nearest Render region. Every request makes several round trips to Postgres
+    # (begin, set_config x5, set local role, the query, commit), so this latency
+    # is multiplied — do not put the service across an ocean from the database.
+    region: frankfurt
+    plan: starter
+    rootDir: server
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+
+    # /health/live touches nothing. Pointing Render at /health/ready instead
+    # would restart the instance whenever Supabase blips, turning a brief
+    # database outage into a restart storm. See modules/health/routes.ts.
+    healthCheckPath: /health/live
+
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+
+      # Supavisor SESSION pooler, port 5432:
+      #   postgresql://postgres.uuuqeytkdrlibtkpzegq:<password>@aws-1-eu-west-2.pooler.supabase.com:5432/postgres
+      #
+      # Boot fails if this is 6543 (transaction mode) or a loopback address.
+      # The direct host db.<ref>.supabase.co is IPv6-only and unreachable from
+      # Render without the IPv4 add-on — use the pooler host.
+      - key: DATABASE_URL
+        sync: false
+
+      # Render's starter plan gives one instance. Supabase's session pooler has
+      # a finite client budget shared with every other consumer of this project,
+      # so this stays deliberately small; raise it only alongside the pooler's
+      # max_client_conn.
+      - key: DATABASE_POOL_MAX
+        value: "10"
+      - key: DATABASE_STATEMENT_TIMEOUT_MS
+        value: "15000"
+
+      - key: SUPABASE_URL
+        value: https://uuuqeytkdrlibtkpzegq.supabase.co
+
+      # Publishable key. Public by design — RLS is what protects it.
+      - key: SUPABASE_ANON_KEY
+        sync: false
+
+      # Bypasses RLS entirely. Storage signing and Auth admin calls only.
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+
+      # SUPABASE_JWT_SECRET is absent on purpose, and env.ts refuses to boot if
+      # it is set while NODE_ENV=production. Tokens are verified against the
+      # project's JWKS endpoint (ES256).
+
+      # Exact origins for the deployed frontend. A wildcard is rejected in
+      # production. Update this when the frontend gets its real domain.
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+
+      - key: RATE_LIMIT_MAX
+        value: "300"
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "60000"
+      - key: PUBLIC_RATE_LIMIT_MAX
+        value: "10"
+      - key: PUBLIC_RATE_LIMIT_WINDOW_MS
+        value: "60000"
+
+      # Render sends SIGTERM and force-kills at 30s. Staying under that is what
+      # lets in-flight transactions commit instead of being severed. See index.ts.
+      - key: SHUTDOWN_GRACE_MS
+        value: "20000"

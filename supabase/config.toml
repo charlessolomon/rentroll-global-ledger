@@ -1,0 +1,115 @@
+project_id = "rentroll"
+
+[api]
+enabled = true
+port = 54321
+# app_private is deliberately absent. The RLS helper functions live there and
+# must never be reachable as PostgREST RPC endpoints.
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+# A hard ceiling on unbounded reads. The API paginates explicitly; this stops a
+# forgotten limit from streaming a whole tenant's ledger.
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 17
+
+[db.pooler]
+enabled = true
+port = 54329
+pool_mode = "transaction"
+default_pool_size = 20
+max_client_conn = 100
+
+[db.migrations]
+enabled = true
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[realtime]
+enabled = false
+
+[studio]
+enabled = true
+port = 54323
+api_url = "http://127.0.0.1:54321"
+
+[inbucket]
+enabled = true
+port = 54324
+
+[storage]
+enabled = true
+# Property galleries and scanned executed agreements are the large objects.
+file_size_limit = "50MiB"
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"
+additional_redirect_urls = ["http://127.0.0.1:3000", "http://localhost:3000"]
+
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+
+# Nobody signs themselves up. Staff arrive by invitation; tenants, owners and
+# vendors are provisioned when the relationship that grants them access is
+# created. An applicant never gets an account at all — the public application
+# form writes through a rate-limited anonymous endpoint on the API.
+enable_signup = false
+enable_anonymous_sign_ins = false
+
+[auth.email]
+enable_signup = false
+double_confirm_changes = true
+enable_confirmations = true
+secure_password_change = true
+otp_length = 6
+otp_expiry = 600
+
+[auth.email.template.magic_link]
+subject = "Your Rentroll sign-in link"
+
+# Nigerian tenants are reached far more reliably by phone than by email.
+[auth.sms]
+enable_signup = false
+enable_confirmations = true
+template = "Your Rentroll code is {{ .Code }}"
+
+[auth.sms.twilio]
+enabled = false
+account_sid = ""
+message_service_sid = ""
+auth_token = "env(SUPABASE_AUTH_SMS_TWILIO_AUTH_TOKEN)"
+
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[edge_runtime]
+enabled = true
+policy = "oneshot"
+inspector_port = 8083
+
+# The Claude-backed AI features arrive in stage E as supabase/functions/ai.
+# Declaring a function block before the source directory exists makes
+# `supabase start` warn on every run, so the block lands with the code:
+#
+#   [functions.ai]
+#   enabled = true
+#   verify_jwt = true
+#
+# It will be deployed with JWT verification ON. The function independently
+# re-checks membership, the ai.use permission and the organisation's
+# per-feature toggle before it calls the model — the gateway's JWT check
+# proves who the caller is, never what they may do.
+
+[analytics]
+enabled = false

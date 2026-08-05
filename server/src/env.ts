@@ -1,0 +1,151 @@
+import { z } from "zod";
+
+/**
+ * Configuration is validated once, at boot, and the process refuses to start if
+ * anything is missing or malformed. A service that starts with a bad
+ * DATABASE_URL and fails on the first request is harder to diagnose than one
+ * that never starts.
+ */
+
+const csv = (value: string) =>
+  value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+const schema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    PORT: z.coerce.number().int().min(1).max(65_535).default(3001),
+    HOST: z.string().default("0.0.0.0"),
+    LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+
+    /**
+     * Postgres connection string. Use the SESSION pooler, not the transaction
+     * pooler: every request runs inside an explicit transaction that issues
+     * SET LOCAL ROLE and SET LOCAL for the request context, and transaction
+     * pooling can hand the same backend to another client mid-flight.
+     */
+    DATABASE_URL: z.string().url(),
+    DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+    DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(100).default(15_000),
+
+    SUPABASE_URL: z.string().url(),
+    /** Publishable key. Safe to expose; RLS is what protects it. */
+    SUPABASE_ANON_KEY: z.string().min(20),
+    /**
+     * Bypasses RLS entirely. Used only for Storage signing and Auth admin
+     * calls — never for reading tenant rows, which always go through a
+     * role-downgraded transaction so policies still apply.
+     */
+    SUPABASE_SERVICE_ROLE_KEY: z.string().min(20),
+
+    /**
+     * Legacy HS256 signing secret. Newer projects sign with asymmetric keys
+     * and are verified from the JWKS endpoint instead, so this is optional —
+     * and, in production, forbidden outright. See the superRefine below.
+     */
+    SUPABASE_JWT_SECRET: z.string().min(20).optional(),
+    SUPABASE_JWT_ISSUER: z.string().url().optional(),
+
+    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://127.0.0.1:3000"),
+
+    RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
+    RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1_000).default(60_000),
+
+    /** Anonymous public-application submissions, per IP. Deliberately tight. */
+    PUBLIC_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
+    PUBLIC_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1_000).default(60_000),
+
+    /**
+     * How long to let in-flight requests finish after SIGTERM before forcing
+     * exit. Must stay below the host's own kill timeout — Render allows 30s —
+     * or the platform kills the process mid-transaction and this never runs.
+     */
+    SHUTDOWN_GRACE_MS: z.coerce.number().int().min(1_000).max(120_000).default(20_000),
+  })
+  .transform((raw) => ({
+    ...raw,
+    isProduction: raw.NODE_ENV === "production",
+    isTest: raw.NODE_ENV === "test",
+    corsAllowedOrigins: csv(raw.CORS_ALLOWED_ORIGINS),
+    jwtIssuer: raw.SUPABASE_JWT_ISSUER ?? `${raw.SUPABASE_URL.replace(/\/$/, "")}/auth/v1`,
+    jwksUri: new URL(`${raw.SUPABASE_URL.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`),
+  }))
+  .superRefine((config, ctx) => {
+    if (config.isProduction && config.corsAllowedOrigins.includes("*")) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CORS_ALLOWED_ORIGINS"],
+        message: "A wildcard CORS origin is not permitted in production.",
+      });
+    }
+    if (config.isProduction && isLoopback(config.DATABASE_URL)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["DATABASE_URL"],
+        message: "DATABASE_URL points at the loopback interface while NODE_ENV=production.",
+      });
+    }
+
+    /**
+     * A symmetric secret is a token-FORGING key, not merely a verifying one:
+     * anyone holding it can mint a token for any user id, and auth.ts will
+     * accept it because the alg in the header selects the HS256 branch. The
+     * hosted project signs asymmetrically, so no deployment of this service
+     * legitimately needs one — and the value most likely to be copied up from a
+     * developer's .env is a well-known local placeholder. Refusing to boot is
+     * the only failure mode here that is loud enough.
+     */
+    if (config.isProduction && config.SUPABASE_JWT_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SUPABASE_JWT_SECRET"],
+        message:
+          "SUPABASE_JWT_SECRET must not be set in production. Tokens are verified " +
+          "from the project's JWKS endpoint; a shared secret here would let anyone " +
+          "holding it forge a token for any user.",
+      });
+    }
+
+    if (config.isProduction && config.DATABASE_URL.includes(":6543")) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["DATABASE_URL"],
+        message:
+          "DATABASE_URL uses the transaction pooler (6543). This service issues " +
+          "SET LOCAL ROLE per request and requires the session pooler (5432); " +
+          "transaction pooling can hand the same backend to another client " +
+          "mid-flight and leak one caller's identity into another's query.",
+      });
+    }
+  });
+
+/** Matches localhost, 127.0.0.0/8 and ::1 in a connection string's host position. */
+function isLoopback(connectionString: string): boolean {
+  try {
+    const host = new URL(connectionString).hostname.replace(/^\[|\]$/g, "");
+    return host === "localhost" || host === "::1" || /^127\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
+export type Env = z.infer<typeof schema>;
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const parsed = schema.safeParse(source);
+
+  if (!parsed.success) {
+    // Print the field names and reasons, never the values — this output ends
+    // up in deployment logs.
+    const detail = parsed.error.issues
+      .map((issue) => `  ${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("\n");
+    throw new Error(`Invalid configuration.\n${detail}`);
+  }
+
+  return parsed.data;
+}
+
+export const env = loadEnv();
