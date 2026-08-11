@@ -8,6 +8,42 @@ export function formatMoney(money: Money | undefined | null): string {
   return formatAmount(money.amount, money.currency);
 }
 
+/**
+ * Formats a decimal STRING as it arrives from the API.
+ *
+ * Money crosses the API boundary as a string precisely so that no JS float
+ * ever touches the ledger. Parsing here is safe and deliberate: this is the
+ * last step before pixels, the value is displayed and then discarded, and
+ * every figure in this product is far inside 2^53.
+ *
+ * THE LINE IS SUMMING. Never reduce these back into a total in the browser —
+ * ask the server, which adds in numeric. A currency-grouped total from the API
+ * is already correct; a `.reduce()` over parsed strings is how a rounding
+ * error reaches a receipt.
+ */
+export function formatDecimal(value: string, currency: CurrencyCode): string {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "-";
+  return formatAmount(parsed, currency);
+}
+
+/**
+ * Lifts an API money object (decimal string) into the display `Money` the kit
+ * components take.
+ *
+ * Same rule as `formatDecimal`: this is the presentation boundary. Parse here,
+ * render, discard. Do not accumulate the results — a currency-grouped total
+ * from the server is already correct and a `.reduce()` over these is not.
+ */
+export function toMoney(
+  value: { amount: string; currency: CurrencyCode } | null | undefined,
+): Money | null {
+  if (!value) return null;
+  const amount = Number(value.amount);
+  if (!Number.isFinite(amount)) return null;
+  return { amount, currency: value.currency };
+}
+
 export function formatAmount(amount: number, currency: CurrencyCode): string {
   const fractionDigits = currency === "NGN" ? 0 : 2;
   return (
@@ -19,7 +55,12 @@ export function formatAmount(amount: number, currency: CurrencyCode): string {
   );
 }
 
-export function money(amount: number, currency: CurrencyCode, fxRate?: number, fxDate?: string): Money {
+export function money(
+  amount: number,
+  currency: CurrencyCode,
+  fxRate?: number,
+  fxDate?: string,
+): Money {
   if (fxRate !== undefined && fxDate !== undefined) return { amount, currency, fxRate, fxDate };
   return { amount, currency };
 }

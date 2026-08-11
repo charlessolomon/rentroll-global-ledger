@@ -1,84 +1,113 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 import {
-  ArrowLeft, BadgeCheck, CircleSlash, FileText, IdCard, Mail, Phone, ShieldCheck, Wallet,
+  ArrowLeft,
+  BadgeCheck,
+  CircleHelp,
+  Loader2,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldQuestion,
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState, SectionHeading } from "@/components/kit/Layout";
 import { MoneyText, RentText } from "@/components/kit/Money";
 import { Pill } from "@/components/kit/Pill";
+import { QueryState } from "@/components/kit/QueryState";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { getJurisdiction, listApplications, listParties, listProperties, listUnits } from "@/data";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { useApplication, useApplicationDecision, useJurisdiction } from "@/lib/queries";
 import { formatDate } from "@/lib/portfolio";
-import { formatMoney } from "@/lib/money";
-import { useSession } from "@/lib/session-context";
+import { toMoney } from "@/lib/money";
+import { useCan } from "@/lib/session-context";
 import { APPLICATION_STATUS, FEE_STATUS } from "./app.applications.index";
 
 export const Route = createFileRoute("/app/applications/$applicationId")({
   head: () => ({
     meta: [
-      { title: "Application review | Rentroll" },
+      { title: "Application | Rentroll" },
       {
         name: "description",
         content:
-          "Review one rental application: applicant details, income against rent, application fee, identity verification and screening steps for the local jurisdiction.",
+          "Everything an applicant submitted, their identity verification status, references and fee, with the three decisions open to you.",
       },
-      { property: "og:title", content: "Application review | Rentroll" },
+      { property: "og:title", content: "Application | Rentroll" },
       {
         property: "og:description",
-        content: "Applicant details, income to rent, fees, identity and screening in one review sheet.",
+        content: "One application in full, with approve, decline and request-more-information.",
       },
     ],
   }),
   component: ApplicationDetail,
 });
 
+/** Answer keys the public form collects, in the order it asks for them. */
+const ANSWER_SECTIONS: Array<{ title: string; keys: Array<[string, string]> }> = [
+  {
+    title: "Household",
+    keys: [
+      ["householdSize", "People moving in"],
+      ["dependents", "Dependents"],
+      ["pets", "Pets"],
+      ["smoker", "Smoker"],
+      ["moveInDate", "Preferred move-in"],
+    ],
+  },
+  {
+    title: "Employment and income",
+    keys: [
+      ["employer", "Employer"],
+      ["jobTitle", "Role"],
+      ["employmentType", "Employment type"],
+      ["yearsInRole", "Years in role"],
+      ["otherIncome", "Other income"],
+    ],
+  },
+  {
+    title: "Previous landlord",
+    keys: [
+      ["previousAddress", "Previous address"],
+      ["previousLandlordName", "Landlord"],
+      ["previousLandlordPhone", "Landlord phone"],
+      ["tenancyLength", "Length of tenancy"],
+      ["reasonForLeaving", "Reason for leaving"],
+    ],
+  },
+];
+
 function ApplicationDetail() {
   const { applicationId } = Route.useParams();
-  const { session } = useSession();
-  const application = listApplications(session).find((a) => a.id === applicationId);
+  const canReview = useCan("application.review");
 
-  if (!application) {
-    return (
-      <AppShell title="Application" subtitle="Not available">
-        <EmptyState
-          icon={<CircleSlash className="h-6 w-6" />}
-          title="This application is not in your scope"
-          body="It may belong to another organisation or a property you cannot see."
-          action={
-            <Button asChild variant="outline">
-              <Link to="/app/applications">Back to applications</Link>
-            </Button>
-          }
-        />
-      </AppShell>
-    );
-  }
+  const { data, isLoading, error, refetch } = useApplication(applicationId);
+  const application = data?.application;
+  const answers = data?.answers ?? {};
 
-  const property = listProperties(session).find((p) => p.id === application.propertyId);
-  const unit = listUnits(session).find((u) => u.id === application.unitId);
-  const party = listParties(session).find((p) => p.id === application.partyId);
-  const jurisdiction = property ? getJurisdiction(property.jurisdictionCode) : undefined;
+  const { jurisdiction } = useJurisdiction(application?.jurisdictionCode);
+  const [decision, setDecision] = useState<"approved" | "declined" | "info_requested" | null>(null);
 
-  const rentPerMonth =
-    unit?.marketRent && unit.rentCycle
-      ? unit.marketRent.amount / cycleMonths(unit.rentCycle)
-      : undefined;
-  const income = party?.monthlyIncome;
-  const incomeRatio =
-    rentPerMonth && income && income.currency === unit?.marketRent?.currency
-      ? income.amount / rentPerMonth
-      : undefined;
-
-  const feeCap = jurisdiction?.applicationFeeCap;
-  const chargedFee = property?.applicationFee;
-  const feeOverCap =
-    feeCap && chargedFee && feeCap.currency === chargedFee.currency && chargedFee.amount > feeCap.amount;
+  const coApplicants = (answers["coApplicants"] ?? []) as Array<Record<string, unknown>>;
+  const decided = application?.status === "approved" || application?.status === "declined";
 
   return (
     <AppShell
-      title={party?.name ?? "Application"}
-      subtitle={`${property?.name ?? "Property"} · ${unit?.label ?? "Any unit"}`}
+      title={application?.applicantName ?? "Application"}
+      subtitle={
+        application
+          ? `${application.propertyName}${application.unitLabel ? ` · ${application.unitLabel}` : ""}`
+          : undefined
+      }
       actions={
         <>
           <Button asChild variant="ghost" size="sm">
@@ -86,215 +115,443 @@ function ApplicationDetail() {
               <ArrowLeft className="mr-1.5 h-4 w-4" /> All applications
             </Link>
           </Button>
-          <Button size="sm" variant="outline">
-            Request more information
-          </Button>
-          <Button size="sm">Approve applicant</Button>
+          {application && canReview && !decided ? (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setDecision("info_requested")}>
+                Request more information
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setDecision("declined")}>
+                Decline
+              </Button>
+              <Button size="sm" onClick={() => setDecision("approved")}>
+                Approve
+              </Button>
+            </>
+          ) : null}
         </>
       }
     >
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="space-y-6">
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <div className="flex items-start gap-4">
-              <Avatar className="h-14 w-14">
-                <AvatarImage src={party?.avatarUrl} alt={party?.name ?? ""} />
-                <AvatarFallback>{party?.name.slice(0, 2) ?? "AP"}</AvatarFallback>
-              </Avatar>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-display text-lg font-semibold">{party?.name ?? "Applicant"}</h2>
-                  <Pill tone={APPLICATION_STATUS[application.status].tone}>
-                    {APPLICATION_STATUS[application.status].label}
-                  </Pill>
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => void refetch()}
+        skeleton={<Skeleton className="h-96 w-full rounded-xl" />}
+      >
+        {application ? (
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="space-y-6">
+              <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <div className="flex items-start gap-4">
+                  <Avatar className="h-14 w-14">
+                    {application.avatarUrl ? (
+                      <AvatarImage src={application.avatarUrl} alt={application.applicantName} />
+                    ) : null}
+                    <AvatarFallback>{application.applicantName.slice(0, 2)}</AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-display text-lg font-semibold">
+                      {application.applicantName}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                      {application.email ?? "No email"}
+                      {application.phone ? ` · ${application.phone}` : ""}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <Pill tone={APPLICATION_STATUS[application.status]?.tone ?? "muted"}>
+                        {APPLICATION_STATUS[application.status]?.label ?? application.status}
+                      </Pill>
+                      <Pill tone={FEE_STATUS[application.feeStatus]?.tone ?? "muted"}>
+                        Fee: {FEE_STATUS[application.feeStatus]?.label ?? application.feeStatus}
+                        {application.fee ? (
+                          <>
+                            {" · "}
+                            <MoneyText value={toMoney(application.fee)} />
+                          </>
+                        ) : null}
+                      </Pill>
+                      {application.submittedOn ? (
+                        <span className="text-xs text-muted-foreground">
+                          Submitted {formatDate(application.submittedOn, jurisdiction?.dateFormat)}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          Not submitted — stopped at {application.currentStep ?? "the start"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <p className="mt-0.5 text-sm text-muted-foreground">{party?.employer ?? "Employer not given"}</p>
-                <div className="mt-3 flex flex-wrap gap-4 text-sm text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Mail className="h-3.5 w-3.5" /> {party?.email}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Phone className="h-3.5 w-3.5" /> {party?.phone}
-                  </span>
-                </div>
+
+                {application.decisionNote ? (
+                  <p className="mt-4 rounded-md bg-muted px-3 py-2 text-sm">
+                    <span className="font-medium">
+                      {application.status === "approved" ? "Approved" : "Decision"}:
+                    </span>{" "}
+                    {application.decisionNote}
+                  </p>
+                ) : null}
               </div>
-            </div>
-          </div>
 
-          <div>
-            <SectionHeading title="Affordability" description="Income measured against the asking rent, in the currency it is billed in" />
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <Panel label="Declared monthly income">
-                <MoneyText value={income} />
-              </Panel>
-              <Panel label="Asking rent">
-                {unit?.marketRent && unit.rentCycle ? (
-                  <RentText rent={unit.marketRent} cycle={unit.rentCycle} />
-                ) : (
-                  <span className="text-muted-foreground">Not published</span>
-                )}
-              </Panel>
-              <Panel label="Income to rent">
-                {incomeRatio ? (
-                  <span className="tabular">{incomeRatio.toFixed(1)}x monthly rent</span>
-                ) : (
-                  <span className="text-sm text-muted-foreground">Different currencies, compare by hand</span>
-                )}
-              </Panel>
-            </div>
-          </div>
+              {/* AFFORDABILITY, shown as facts. It is deliberately not a score,
+                  a rating or a recommendation — a person decides. */}
+              <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <SectionHeading
+                  title="Income against rent"
+                  description="Stated by the applicant. Verify before relying on it."
+                />
+                <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
+                  <Field label="Employer" value={application.employer ?? "Not stated"} />
+                  <Field
+                    label="Monthly income"
+                    value={
+                      application.monthlyIncome ? (
+                        <MoneyText value={toMoney(application.monthlyIncome)} />
+                      ) : (
+                        "Not stated"
+                      )
+                    }
+                  />
+                  <Field
+                    label="Advertised rent"
+                    value={
+                      application.unitRent && application.rentCycle ? (
+                        <RentText
+                          rent={toMoney(application.unitRent)!}
+                          cycle={application.rentCycle}
+                        />
+                      ) : (
+                        "Not set"
+                      )
+                    }
+                  />
+                </dl>
+              </section>
 
-          <div>
-            <SectionHeading
-              title="Review steps"
-              description={`Steps required in ${jurisdiction?.label ?? "this jurisdiction"}`}
-            />
-            <ul className="mt-3 space-y-2">
-              <Step
-                done={Boolean(application.submittedOn)}
-                icon={FileText}
-                title="Application form submitted"
-                detail={
-                  application.submittedOn && property
-                    ? formatDate(application.submittedOn, property.jurisdictionCode)
-                    : "The applicant has not finished the form"
-                }
-              />
-              <Step
-                done={application.feeStatus === "paid" || application.feeStatus === "not_required"}
-                icon={Wallet}
-                title="Application fee"
-                detail={
-                  property?.applicationFeeMode === "none"
-                    ? "No fee charged on this property"
-                    : `${formatMoney(chargedFee)} ${application.feeStatus === "paid" ? "received" : "not yet received"}`
-                }
-              />
-              {jurisdiction?.identityVerificationEnabled ? (
-                <Step
-                  done={Boolean(application.identityVerified)}
-                  icon={IdCard}
-                  title="Identity verification"
-                  detail="National identity number checked against the applicant's documents"
+              {ANSWER_SECTIONS.map((section) => {
+                const present = section.keys.filter(([key]) => answers[key] !== undefined);
+                if (present.length === 0) return null;
+                return (
+                  <section
+                    key={section.title}
+                    className="rounded-xl border border-border bg-card p-5 shadow-plate"
+                  >
+                    <SectionHeading title={section.title} />
+                    <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
+                      {present.map(([key, label]) => (
+                        <Field key={key} label={label} value={formatAnswer(answers[key])} />
+                      ))}
+                    </dl>
+                  </section>
+                );
+              })}
+
+              {coApplicants.length > 0 ? (
+                <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                  <SectionHeading
+                    title="Co-applicants"
+                    description="Each is assessed against the same written criteria"
+                  />
+                  <ul className="divide-y divide-border">
+                    {coApplicants.map((person, index) => (
+                      <li key={index} className="flex items-center justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium">
+                            {(person["name"] as string) ?? "Unnamed"}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {(person["email"] as string) ?? "No email"}
+                          </div>
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          {(person["relationship"] as string) ?? "Co-applicant"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+
+              {Object.keys(answers).length === 0 ? (
+                <EmptyState
+                  icon={<CircleHelp className="h-6 w-6" />}
+                  title="No answers yet"
+                  body="This application has not progressed past the first step."
                 />
               ) : null}
-              {jurisdiction?.screeningEnabled ? (
-                <Step
-                  done={application.status === "approved" || application.status === "declined"}
-                  icon={ShieldCheck}
-                  title="Consumer report screening"
-                  detail="Credit, criminal and eviction history. A decline, a co-signer requirement or a higher deposit needs a written adverse action notice."
-                />
+            </div>
+
+            <aside className="space-y-4">
+              <IdentityCard application={application} dateFormat={jurisdiction?.dateFormat} />
+
+              <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <h3 className="font-display text-sm font-semibold">Property</h3>
+                <Link
+                  to="/app/properties/$propertyId"
+                  params={{ propertyId: application.propertyId }}
+                  className="focus-ringed mt-2 block text-sm hover:underline"
+                >
+                  {application.propertyName}
+                </Link>
+                <p className="text-xs text-muted-foreground">
+                  {application.unitLabel ?? "No unit chosen"} ·{" "}
+                  {jurisdiction?.label ?? application.jurisdictionCode}
+                </p>
+              </div>
+
+              {/* Screening and adverse action are US-only. A Lagos agency must
+                  never see an FCRA screen. */}
+              {jurisdiction?.rule?.screeningEnabled ? (
+                <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                  <h3 className="font-display text-sm font-semibold">Screening</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    This jurisdiction requires a written, versioned standard applied to every
+                    applicant, and an adverse action notice on any less favourable outcome.
+                  </p>
+                  <Button asChild size="sm" variant="outline" className="mt-3 w-full">
+                    <Link to="/app/admin">Screening criteria</Link>
+                  </Button>
+                </div>
               ) : null}
-            </ul>
+            </aside>
           </div>
-        </div>
+        ) : null}
+      </QueryState>
 
-        <aside className="space-y-4">
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <h3 className="font-display text-sm font-semibold">Local rules</h3>
-            <dl className="mt-3 space-y-2.5 text-sm">
-              <Row label="Jurisdiction" value={jurisdiction?.label ?? "Unknown"} />
-              <Row
-                label="Application fee cap"
-                value={feeCap ? formatMoney(feeCap) : jurisdiction?.applicationFeeCap === null ? "Capped locally" : "No cap"}
-              />
-              <Row label="Fee charged" value={chargedFee ? formatMoney(chargedFee) : "None"} />
-              <Row
-                label="Screening"
-                value={jurisdiction?.screeningEnabled ? "Consumer reports allowed with notice" : "Not used here"}
-              />
-              <Row
-                label="Identity check"
-                value={jurisdiction?.identityVerificationEnabled ? "National identity number" : "Not required"}
-              />
-            </dl>
-            {feeOverCap ? (
-              <p className="mt-3 rounded-md bg-overdue-soft px-3 py-2 text-xs text-overdue">
-                The fee charged sits above the local cap. Lower it before collecting.
-              </p>
-            ) : null}
-          </div>
-
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <h3 className="font-display text-sm font-semibold">Decision</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Every decision is written to the audit trail with the reviewer's name.
-            </p>
-            <div className="mt-3 grid gap-2">
-              <Button size="sm">
-                <BadgeCheck className="mr-1.5 h-4 w-4" /> Approve and start a tenancy
-              </Button>
-              <Button size="sm" variant="outline">
-                Decline with adverse action notice
-              </Button>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-1">
-              <Pill tone={FEE_STATUS[application.feeStatus].tone}>
-                {FEE_STATUS[application.feeStatus].label}
-              </Pill>
-              {application.identityVerified ? <Pill tone="paid">ID verified</Pill> : null}
-            </div>
-          </div>
-        </aside>
-      </div>
+      {application ? (
+        <DecisionDialog
+          decision={decision}
+          onClose={() => setDecision(null)}
+          applicationId={application.id}
+          applicantName={application.applicantName}
+          screeningEnabled={Boolean(jurisdiction?.rule?.screeningEnabled)}
+        />
+      ) : null}
     </AppShell>
   );
 }
 
-function cycleMonths(cycle: "annual" | "biannual" | "quarterly" | "monthly") {
-  return { annual: 12, biannual: 6, quarterly: 3, monthly: 1 }[cycle];
-}
+/**
+ * Identity verification, Nigeria (NIMC/NIN).
+ *
+ * THE NIN IS NOT HERE, and there is nowhere for it to be. The schema stores the
+ * outcome, which fields matched, the provider, its reference, the timestamp and
+ * the consent record — never the number, never an ID photograph. This card can
+ * only render what was kept, which is the point.
+ */
+function IdentityCard({
+  application,
+  dateFormat,
+}: {
+  application: {
+    identityOutcome: string | null;
+    identityProvider: string | null;
+    identityMatchedFields: string[];
+    identityConsentGiven: boolean | null;
+    identityCheckedAt: string | null;
+  };
+  dateFormat: string | undefined;
+}) {
+  const outcome = application.identityOutcome;
 
-function Panel({ label, children }: { label: string; children: React.ReactNode }) {
+  const presentation =
+    outcome === "verified"
+      ? { icon: ShieldCheck, tone: "paid" as const, title: "Identity verified" }
+      : outcome === "not_verified"
+        ? { icon: ShieldAlert, tone: "overdue" as const, title: "Not verified" }
+        : outcome === "unavailable"
+          ? { icon: ShieldQuestion, tone: "muted" as const, title: "Check unavailable" }
+          : outcome === "pending"
+            ? { icon: ShieldQuestion, tone: "due" as const, title: "Check pending" }
+            : { icon: ShieldQuestion, tone: "muted" as const, title: "Not checked" };
+
+  const Icon = presentation.icon;
+
   return (
-    <div className="rounded-xl border border-border bg-card p-4 shadow-plate">
-      <div className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-        {label}
+    <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
+      <h3 className="font-display text-sm font-semibold">Identity</h3>
+      <div className="mt-3 flex items-center gap-2">
+        <Icon
+          className={
+            presentation.tone === "paid"
+              ? "h-5 w-5 text-paid"
+              : presentation.tone === "overdue"
+                ? "h-5 w-5 text-overdue"
+                : "h-5 w-5 text-muted-foreground"
+          }
+          aria-hidden
+        />
+        <Pill tone={presentation.tone}>{presentation.title}</Pill>
       </div>
-      <div className="mt-1.5 text-lg">{children}</div>
+
+      {application.identityMatchedFields.length > 0 ? (
+        <div className="mt-3">
+          <div className="text-xs text-muted-foreground">Fields that matched</div>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {application.identityMatchedFields.map((field) => (
+              <Pill key={field} tone="muted">
+                <BadgeCheck className="h-3 w-3" /> {field.replace(/_/g, " ")}
+              </Pill>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <dl className="mt-3 space-y-1.5 text-xs">
+        {application.identityProvider ? (
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">Provider</dt>
+            <dd className="font-medium">{application.identityProvider}</dd>
+          </div>
+        ) : null}
+        {application.identityCheckedAt ? (
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">Checked</dt>
+            <dd className="tabular">{formatDate(application.identityCheckedAt, dateFormat)}</dd>
+          </div>
+        ) : null}
+        <div className="flex justify-between gap-3">
+          <dt className="text-muted-foreground">Consent</dt>
+          <dd className="font-medium">
+            {application.identityConsentGiven ? "Given and recorded" : "Not given"}
+          </dd>
+        </div>
+      </dl>
+
+      <p className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
+        The identity number itself is never stored or displayed. Only the outcome, which fields
+        matched, the provider and the consent are kept.
+      </p>
     </div>
   );
 }
 
-function Step({
-  done,
-  icon: Icon,
-  title,
-  detail,
+const DECISION_COPY = {
+  approved: {
+    title: "Approve this application",
+    body: "The applicant becomes an approved person on the same record — no second profile is created — and the New Tenancy wizard opens with their details prefilled.",
+    confirm: "Approve",
+  },
+  declined: {
+    title: "Decline this application",
+    body: "Say why. The reason is kept with the application.",
+    confirm: "Decline",
+  },
+  info_requested: {
+    title: "Request more information",
+    body: "The applicant is asked for what you name here, and the application stays open.",
+    confirm: "Send request",
+  },
+} as const;
+
+function DecisionDialog({
+  decision,
+  onClose,
+  applicationId,
+  applicantName,
+  screeningEnabled,
 }: {
-  done: boolean;
-  icon: typeof FileText;
-  title: string;
-  detail: string;
+  decision: "approved" | "declined" | "info_requested" | null;
+  onClose: () => void;
+  applicationId: string;
+  applicantName: string;
+  screeningEnabled: boolean;
 }) {
+  const [note, setNote] = useState("");
+  const mutation = useApplicationDecision();
+  const copy = decision ? DECISION_COPY[decision] : null;
+
   return (
-    <li className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-plate">
-      <span
-        className={
-          done
-            ? "mt-0.5 rounded-full bg-paid-soft p-1.5 text-paid"
-            : "mt-0.5 rounded-full bg-muted p-1.5 text-muted-foreground"
-        }
-      >
-        <Icon className="h-4 w-4" />
-      </span>
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{title}</div>
-        <p className="text-xs text-muted-foreground">{detail}</p>
-      </div>
-      <Pill tone={done ? "paid" : "muted"} className="ml-auto shrink-0">
-        {done ? "Done" : "Pending"}
-      </Pill>
-    </li>
+    <Dialog open={decision !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{copy?.title}</DialogTitle>
+          <DialogDescription>{copy?.body}</DialogDescription>
+        </DialogHeader>
+
+        {/* ADVERSE ACTION triggers on ANY less favourable outcome, not only a
+            denial. In a screening jurisdiction, declining starts a two-step
+            notice with a waiting period — the reviewer is told before they
+            commit, not after. */}
+        {decision === "declined" && screeningEnabled ? (
+          <p className="rounded-md bg-due-soft px-3 py-2 text-xs text-due">
+            This jurisdiction requires an adverse action notice. Declining {applicantName} starts
+            the two-step workflow: a pre-adverse action notice with a copy of any consumer report
+            and a waiting period, then a final notice.
+          </p>
+        ) : null}
+
+        <div className="space-y-2">
+          <Label htmlFor="decision-note">
+            {decision === "info_requested" ? "What do you need?" : "Reason"}
+          </Label>
+          <Textarea
+            id="decision-note"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            rows={3}
+            placeholder={
+              decision === "info_requested"
+                ? "A recent payslip and your previous landlord's phone number."
+                : "Kept with the application as the record of why."
+            }
+          />
+        </div>
+
+        {mutation.error ? (
+          <p role="alert" className="text-sm text-overdue">
+            {mutation.error.message}
+          </p>
+        ) : null}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() =>
+              decision &&
+              mutation.mutate(
+                {
+                  applicationId,
+                  decision,
+                  ...(note.trim() ? { note: note.trim() } : {}),
+                },
+                {
+                  onSuccess: () => {
+                    setNote("");
+                    onClose();
+                  },
+                },
+              )
+            }
+            disabled={mutation.isPending}
+          >
+            {mutation.isPending ? (
+              <>
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> Saving…
+              </>
+            ) : (
+              copy?.confirm
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function formatAnswer(value: unknown): string {
+  if (value === null || value === undefined) return "Not stated";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.join(", ");
+  return String(value);
+}
+
+function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-3">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="text-right font-medium">{value}</dd>
+    <div>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 font-medium">{value}</dd>
     </div>
   );
 }

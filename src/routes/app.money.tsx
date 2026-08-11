@@ -1,28 +1,48 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Banknote, Coins, Wallet } from "lucide-react";
+import { Banknote, Receipt } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { CurrencyStack } from "@/components/kit/Money";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
-import { CurrencyStack, MoneyText } from "@/components/kit/Money";
-import { ChargeStatusPill, Pill } from "@/components/kit/Pill";
+import { Pill } from "@/components/kit/Pill";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
 import {
-  getJurisdiction, listAllocations, listCharges, listParties, listPayments, listProperties,
-  listTenancies,
-} from "@/data";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { QueryState, StatSkeleton, TableSkeleton } from "@/components/kit/QueryState";
 import {
-  AGE_BUCKETS, CHARGE_KIND_LABEL, PAYMENT_METHOD_LABEL, ageing, balanceOf, bucketOf,
-  daysLate, outstandingOf, receivedTotal, unappliedCredit,
-} from "@/lib/ledger";
-import { formatAmount } from "@/lib/money";
-import { formatDate, totalsByCurrency } from "@/lib/portfolio";
-import { useSession } from "@/lib/session-context";
+  useCharges,
+  useDashboard,
+  useRecordPayment,
+  useTenancies,
+  type ChargeRow,
+} from "@/lib/queries";
+import { useCan } from "@/lib/session-context";
+import { formatDate } from "@/lib/portfolio";
+import { formatDecimal } from "@/lib/money";
 
 export const Route = createFileRoute("/app/money")({
   head: () => ({
@@ -31,270 +51,342 @@ export const Route = createFileRoute("/app/money")({
       {
         name: "description",
         content:
-          "Arrears ageing, open charges and recorded payments in naira and dollars, kept in separate currency columns and never blended.",
-      },
-      { property: "og:title", content: "Money | Rentroll" },
-      {
-        property: "og:description",
-        content: "Arrears ageing, open charges and payments received across both currencies.",
+          "Charges, payments and allocation. The app is the ledger, never the wallet — funds settle directly to your own processor.",
       },
     ],
   }),
   component: MoneyPage,
 });
 
-const BUCKET_LABEL: Record<string, string> = {
-  current: "Not yet late",
-  "1-30": "1 to 30 days",
-  "31-60": "31 to 60 days",
-  "61-90": "61 to 90 days",
-  "90+": "Over 90 days",
-};
+const STATUSES = [
+  { value: "all", label: "All charges" },
+  { value: "overdue", label: "Overdue" },
+  { value: "part_paid", label: "Part paid" },
+  { value: "due", label: "Due" },
+  { value: "paid", label: "Paid" },
+] as const;
+
+function statusTone(status: ChargeRow["status"]) {
+  if (status === "paid") return "paid" as const;
+  if (status === "overdue") return "overdue" as const;
+  return "due" as const;
+}
 
 function MoneyPage() {
-  const { session } = useSession();
-  const charges = listCharges(session);
-  const payments = listPayments(session);
-  const allocations = listAllocations(session);
-  const tenancies = listTenancies(session);
-  const properties = listProperties(session);
-  const parties = listParties(session);
+  const [status, setStatus] = useState<string>("overdue");
+  const canRecord = useCan("payment.record");
 
-  const [kind, setKind] = useState("all");
+  const filter = status === "all" ? undefined : (status as ChargeRow["status"]);
+  const { data, isLoading, error, refetch } = useCharges(filter);
+  const { data: dashboard, isLoading: statsLoading } = useDashboard();
 
-  const tenancyOf = (tenancyId: string) => tenancies.find((t) => t.id === tenancyId);
-  const propertyOf = (tenancyId: string) => {
-    const tenancy = tenancyOf(tenancyId);
-    return properties.find((p) => p.id === tenancy?.propertyId);
-  };
-  const tenantOf = (tenancyId: string) => {
-    const tenancy = tenancyOf(tenancyId);
-    return parties.find((p) => p.id === tenancy?.partyId)?.name ?? "Tenant";
-  };
-  const dateFormatOf = (tenancyId: string) =>
-    getJurisdiction(propertyOf(tenancyId)?.jurisdictionCode ?? "")?.dateFormat;
-
-  const open = charges
-    .filter((c) => c.status !== "paid")
-    .filter((c) => (kind === "all" ? true : c.kind === kind))
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-
-  const buckets = ageing(charges);
-  const collected = receivedTotal(payments);
-  const credit = unappliedCredit(payments, allocations);
-  const overdueTotals = totalsByCurrency(
-    charges.filter((c) => c.status === "overdue").map(outstandingOf),
-  );
+  const charges = data?.charges ?? [];
 
   return (
     <AppShell
       title="Money"
-      subtitle="Naira and dollars tracked side by side, never summed together"
+      subtitle="Charges, payments and allocation"
+      actions={canRecord ? <RecordPaymentDialog /> : null}
     >
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <StatTile label="Balance owing" footnote={`${open.length} open charges`}>
-          <CurrencyStack totals={balanceOf(charges)} tone="due" className="text-2xl" emptyLabel="Clear" />
-        </StatTile>
-        <StatTile label="Overdue" footnote="Past the due date">
-          <CurrencyStack totals={overdueTotals} tone="overdue" className="text-2xl" emptyLabel="None" />
-        </StatTile>
-        <StatTile label="Received" footnote={`${payments.length} payments recorded`}>
-          <CurrencyStack totals={collected} tone="paid" className="text-2xl" />
-        </StatTile>
-        <StatTile label="Unapplied credit" footnote="Money received, not yet allocated">
-          <CurrencyStack totals={credit} className="text-2xl" emptyLabel="None" />
-        </StatTile>
-      </div>
+      {statsLoading ? (
+        <StatSkeleton tiles={3} />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <StatTile label="Outstanding" footnote="Everything not yet settled">
+            <CurrencyStack
+              totals={(dashboard?.owed ?? []).map((o) => ({
+                currency: o.currency,
+                amount: Number(o.amount),
+              }))}
+              emptyLabel="Clear"
+            />
+          </StatTile>
+          <StatTile label="Overdue" footnote="Past due with money still owed">
+            <CurrencyStack
+              totals={(dashboard?.overdue ?? []).map((o) => ({
+                currency: o.currency,
+                amount: Number(o.amount),
+              }))}
+              tone="overdue"
+              emptyLabel="Clear"
+            />
+          </StatTile>
+          <StatTile label="Collected this month" footnote="Recorded, not voided">
+            <CurrencyStack
+              totals={(dashboard?.collectedThisMonth ?? []).map((o) => ({
+                currency: o.currency,
+                amount: Number(o.amount),
+              }))}
+              emptyLabel="None yet"
+            />
+          </StatTile>
+        </div>
+      )}
 
-      <section className="mt-6">
+      <section className="mt-6 rounded-xl border border-border bg-card p-5 shadow-plate">
         <SectionHeading
-          title="Arrears ageing"
-          description="Outstanding balance by how late it is, split per currency"
+          title="Charges"
+          description="Totals are kept per currency and never added across them"
+          action={
+            <Select value={status} onValueChange={setStatus}>
+              <SelectTrigger className="w-[11rem]" aria-label="Filter charges by status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STATUSES.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
         />
-        <div className="overflow-hidden rounded-xl border border-border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Age</TableHead>
-                <TableHead className="text-right">Naira</TableHead>
-                <TableHead className="text-right">Dollars</TableHead>
-                <TableHead className="text-right">Charges</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {AGE_BUCKETS.map((bucket) => {
-                const totals = buckets[bucket];
-                const ngn = totals.find((t) => t.currency === "NGN")?.amount ?? 0;
-                const usd = totals.find((t) => t.currency === "USD")?.amount ?? 0;
-                const count = charges.filter(
-                  (c) => c.status !== "paid" && bucketOf(c) === bucket,
-                ).length;
-                return (
-                  <TableRow key={bucket}>
-                    <TableCell className="font-medium">{BUCKET_LABEL[bucket]}</TableCell>
-                    <TableCell className="tabular text-right">
-                      {ngn === 0 ? "-" : formatAmount(ngn, "NGN")}
+
+        <QueryState
+          isLoading={isLoading}
+          error={error}
+          onRetry={() => void refetch()}
+          skeleton={<TableSkeleton rows={6} />}
+          isEmpty={charges.length === 0}
+          empty={
+            <EmptyState
+              icon={<Receipt className="h-7 w-7" />}
+              title="Nothing to show"
+              body={
+                status === "overdue"
+                  ? "Nothing in your scope is overdue."
+                  : "No charges match this filter."
+              }
+            />
+          }
+        >
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Tenant</TableHead>
+                  <TableHead>What it covers</TableHead>
+                  <TableHead>Due</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                  <TableHead className="text-right">Outstanding</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {charges.map((charge) => (
+                  <TableRow key={charge.id}>
+                    <TableCell className="font-medium">
+                      {charge.tenantName}
+                      <span className="block text-xs font-normal text-muted-foreground">
+                        {charge.propertyName}
+                      </span>
                     </TableCell>
-                    <TableCell className="tabular text-right">
-                      {usd === 0 ? "-" : formatAmount(usd, "USD")}
+                    <TableCell className="text-sm">
+                      {charge.label}
+                      {charge.refundable ? (
+                        <span className="ml-2 text-xs text-muted-foreground">refundable</span>
+                      ) : null}
                     </TableCell>
-                    <TableCell className="tabular text-right text-muted-foreground">{count}</TableCell>
+                    <TableCell className="tabular text-sm">
+                      {formatDate(charge.dueDate)}
+                      {charge.daysLate > 0 ? (
+                        <span className="block text-xs text-overdue">
+                          {charge.daysLate} days late
+                        </span>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="tabular text-right text-sm">
+                      {formatDecimal(charge.amount.amount, charge.amount.currency)}
+                    </TableCell>
+                    <TableCell className="tabular text-right text-sm font-medium">
+                      {formatDecimal(charge.outstanding.amount, charge.outstanding.currency)}
+                    </TableCell>
+                    <TableCell>
+                      <Pill tone={statusTone(charge.status)}>
+                        {charge.status.replace(/_/g, " ")}
+                      </Pill>
+                    </TableCell>
                   </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </QueryState>
       </section>
-
-      <Tabs defaultValue="charges" className="mt-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="-mx-1 overflow-x-auto px-1 pb-1">
-<TabsList className="w-max justify-start">
-            <TabsTrigger value="charges">Open charges</TabsTrigger>
-            <TabsTrigger value="payments">Payments received</TabsTrigger>
-          </TabsList>
-</div>
-          <Select value={kind} onValueChange={setKind}>
-            <SelectTrigger className="w-[180px]" aria-label="Filter by charge kind">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All kinds</SelectItem>
-              {Object.entries(CHARGE_KIND_LABEL).map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <TabsContent value="charges" className="mt-4">
-          {open.length === 0 ? (
-            <EmptyState
-              icon={<Coins className="h-7 w-7" />}
-              title="Nothing outstanding"
-              body="Every charge in your scope has been paid in full."
-            />
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Charge</TableHead>
-                    <TableHead>Tenant and property</TableHead>
-                    <TableHead>Due</TableHead>
-                    <TableHead className="text-right">Outstanding</TableHead>
-                    <TableHead className="text-right">Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {open.map((charge) => {
-                    const late = daysLate(charge);
-                    return (
-                      <TableRow key={charge.id}>
-                        <TableCell>
-                          <Link
-                            to="/app/tenancies/$tenancyId"
-                            params={{ tenancyId: charge.tenancyId }}
-                            className="focus-ringed rounded-sm text-sm font-medium hover:underline"
-                          >
-                            {charge.label}
-                          </Link>
-                          <div className="text-xs text-muted-foreground">
-                            {CHARGE_KIND_LABEL[charge.kind]}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-sm">
-                          <div>{tenantOf(charge.tenancyId)}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {propertyOf(charge.tenancyId)?.name ?? "Property"}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-sm">
-                          <div className="tabular">
-                            {formatDate(charge.dueDate, dateFormatOf(charge.tenancyId))}
-                          </div>
-                          {late > 0 ? (
-                            <div className="text-xs text-overdue">{late} days late</div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <MoneyText value={outstandingOf(charge)} tone="due" className="text-sm" />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <ChargeStatusPill status={charge.status} />
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </TabsContent>
-
-        <TabsContent value="payments" className="mt-4">
-          {payments.length === 0 ? (
-            <EmptyState
-              icon={<Wallet className="h-7 w-7" />}
-              title="No payments recorded"
-              body="Payments recorded against tenancies in your scope appear here."
-            />
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Received</TableHead>
-                    <TableHead>Tenant</TableHead>
-                    <TableHead>Method and reference</TableHead>
-                    <TableHead className="text-right">Amount</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {[...payments]
-                    .sort((a, b) => b.receivedOn.localeCompare(a.receivedOn))
-                    .map((payment) => (
-                      <TableRow key={payment.id}>
-                        <TableCell className="tabular text-sm">
-                          {formatDate(payment.receivedOn, dateFormatOf(payment.tenancyId))}
-                        </TableCell>
-                        <TableCell className="text-sm">
-                          <Link
-                            to="/app/tenancies/$tenancyId"
-                            params={{ tenancyId: payment.tenancyId }}
-                            className="focus-ringed rounded-sm hover:underline"
-                          >
-                            {tenantOf(payment.tenancyId)}
-                          </Link>
-                        </TableCell>
-                        <TableCell className="text-sm">
-                          <div>{PAYMENT_METHOD_LABEL[payment.method]}</div>
-                          <div className="text-xs text-muted-foreground">{payment.reference}</div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {payment.voided ? (
-                            <Pill tone="muted">Voided</Pill>
-                          ) : (
-                            <MoneyText value={payment.amount} tone="paid" className="text-sm" />
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
-
-      <p className="mt-6 flex items-center gap-2 text-xs text-muted-foreground">
-        <Banknote className="h-4 w-4" />
-        Totals are held per currency. Naira and dollars are never added together without a rate and a
-        rate date.
-      </p>
     </AppShell>
+  );
+}
+
+/**
+ * RECORDING A PAYMENT MUST BE AS FAST AS TAKING A CARD.
+ *
+ * Most Nigerian rent arrives by bank transfer or cash, so this is the primary
+ * path, not a fallback. It is one dialog and one request: the server records
+ * the payment and allocates it across outstanding charges in a single
+ * transaction, so money can never be recorded but left unapplied.
+ */
+function RecordPaymentDialog() {
+  const [open, setOpen] = useState(false);
+  const [tenancyId, setTenancyId] = useState("");
+  const [amount, setAmount] = useState("");
+  const [method, setMethod] = useState("transfer");
+  const [reference, setReference] = useState("");
+  const [receivedOn, setReceivedOn] = useState(() => new Date().toISOString().slice(0, 10));
+
+  const { data: tenancyData } = useTenancies();
+  const recordPayment = useRecordPayment();
+
+  const tenancies = tenancyData?.tenancies ?? [];
+  const selected = tenancies.find((t) => t.id === tenancyId);
+
+  function reset() {
+    setTenancyId("");
+    setAmount("");
+    setReference("");
+    setMethod("transfer");
+    setReceivedOn(new Date().toISOString().slice(0, 10));
+    recordPayment.reset();
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+
+    await recordPayment.mutateAsync({
+      tenancyId,
+      // The currency is taken from the TENANCY, never chosen by the user. A
+      // payment in the wrong currency cannot be allocated to its charges, and
+      // the database refuses it — better not to offer the mistake.
+      currency: selected.rent.currency,
+      amount,
+      receivedOn,
+      method: method as "transfer",
+      reference,
+      autoAllocate: true,
+    });
+
+    setOpen(false);
+    reset();
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button size="sm" className="gap-1.5">
+          <Banknote className="h-4 w-4" /> Record payment
+        </Button>
+      </DialogTrigger>
+
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Record a payment</DialogTitle>
+          <DialogDescription>
+            Money that has already arrived. Rentroll is the ledger, never the wallet — this records
+            receipt, it does not move funds.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={submit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="tenancy">Tenancy</Label>
+            <Select value={tenancyId} onValueChange={setTenancyId}>
+              <SelectTrigger id="tenancy">
+                <SelectValue placeholder="Choose a tenancy" />
+              </SelectTrigger>
+              <SelectContent>
+                {tenancies.map((tenancy) => (
+                  <SelectItem key={tenancy.id} value={tenancy.id}>
+                    {tenancy.tenantName} · {tenancy.propertyName} {tenancy.unitLabel}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="amount">Amount {selected ? `(${selected.rent.currency})` : ""}</Label>
+              <Input
+                id="amount"
+                required
+                inputMode="decimal"
+                // Kept as a string all the way to Postgres. Parsing it to a
+                // float here is how a ledger acquires rounding errors.
+                pattern="^\d+(\.\d{1,4})?$"
+                value={amount}
+                onChange={(event) => setAmount(event.target.value)}
+                placeholder="4500000"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="receivedOn">Received on</Label>
+              <Input
+                id="receivedOn"
+                type="date"
+                required
+                value={receivedOn}
+                onChange={(event) => setReceivedOn(event.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="method">Method</Label>
+              <Select value={method} onValueChange={setMethod}>
+                <SelectTrigger id="method">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="transfer">Bank transfer</SelectItem>
+                  <SelectItem value="cash">Cash</SelectItem>
+                  <SelectItem value="pos">POS</SelectItem>
+                  <SelectItem value="ussd">USSD</SelectItem>
+                  <SelectItem value="card">Card</SelectItem>
+                  <SelectItem value="ach">ACH</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="reference">Reference</Label>
+              <Input
+                id="reference"
+                required
+                value={reference}
+                onChange={(event) => setReference(event.target.value)}
+                placeholder="Bank reference"
+              />
+            </div>
+          </div>
+
+          <p className="text-xs text-muted-foreground">
+            This will be applied to the oldest outstanding charges first. You can adjust the split
+            afterwards from the tenancy.
+          </p>
+
+          {recordPayment.error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {recordPayment.error.message}
+            </p>
+          ) : null}
+
+          <DialogFooter>
+            <Button
+              type="submit"
+              disabled={!tenancyId || !amount || !reference || recordPayment.isPending}
+            >
+              {recordPayment.isPending ? "Recording…" : "Record payment"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

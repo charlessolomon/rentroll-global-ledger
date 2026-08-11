@@ -81,6 +81,9 @@ join (values
   ('owner', 'property.view'), ('owner', 'tenancy.view'), ('owner', 'statement.view'),
   ('owner', 'document.view'),
   ('tenant', 'payment.view'), ('tenant', 'document.view'), ('tenant', 'workorder.view'),
+  -- Their own agreement: the portal shows the term end date and the LASRERA
+  -- registration status, and the tenant carries the legal duty to register.
+  ('tenant', 'tenancy.view'),
   ('applicant', 'application.view'),
   ('vendor', 'workorder.view'), ('vendor', 'workorder.close')
 ) as p(role_key, permission) on p.role_key = r.key

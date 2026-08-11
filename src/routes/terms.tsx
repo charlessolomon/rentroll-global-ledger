@@ -13,7 +13,8 @@ export const Route = createFileRoute("/terms")({
       { property: "og:title", content: "Terms of use | Rentroll" },
       {
         property: "og:description",
-        content: "How Rentroll may be used, what we are responsible for, and what you agree to as an account holder.",
+        content:
+          "How Rentroll may be used, what we are responsible for, and what you agree to as an account holder.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -47,24 +48,25 @@ function TermsPage() {
 
       <LegalSection heading="3. Rentroll is a ledger, never the wallet">
         <p>
-          Rentroll records rent, fees, deposits and payments. It does not hold, move or settle funds.
-          Money settles through your own bank or payment processor, and the balances shown here are a
-          record of what you have entered or imported.
+          Rentroll records rent, fees, deposits and payments. It does not hold, move or settle
+          funds. Money settles through your own bank or payment processor, and the balances shown
+          here are a record of what you have entered or imported.
         </p>
       </LegalSection>
 
       <LegalSection heading="4. Compliance is yours to meet">
         <p>
-          The product surfaces local rules such as stamp duty, agency and caution fee caps, statutory
-          registration and notice periods. These prompts are guidance, not legal advice. You remain
-          responsible for meeting the obligations of the jurisdiction each property sits in.
+          The product surfaces local rules such as stamp duty, agency and caution fee caps,
+          statutory registration and notice periods. These prompts are guidance, not legal advice.
+          You remain responsible for meeting the obligations of the jurisdiction each property sits
+          in.
         </p>
       </LegalSection>
 
       <LegalSection heading="5. Acceptable use">
         <p>
-          Do not use Rentroll to discriminate unlawfully against applicants or tenants, to store data
-          you have no right to hold, to attempt to reach another organisation's records, or to
+          Do not use Rentroll to discriminate unlawfully against applicants or tenants, to store
+          data you have no right to hold, to attempt to reach another organisation's records, or to
           interfere with the service. Organisational data is separated and must stay that way.
         </p>
       </LegalSection>

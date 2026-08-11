@@ -25,9 +25,11 @@ const membershipSchema = z.object({
   membershipId: z.string().uuid(),
   organisationId: z.string().uuid(),
   organisationName: z.string(),
+  organisationLegalName: z.string(),
   organisationSlug: z.string(),
   organisationLogoUrl: z.string().nullable(),
   organisationBrandColor: z.string(),
+  organisationCountry: z.enum(["NG", "US"]),
   reportingCurrency: z.enum(["NGN", "USD"]),
   jurisdictions: z.array(z.string()),
   roleKey: z.string(),
@@ -64,15 +66,12 @@ interface SessionRow {
 export async function sessionRoutes(fastify: FastifyInstance): Promise<void> {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
 
-  app.get(
-    "/session",
-    { schema: { response: { 200: sessionSchema } } },
-    async (request) => {
-      const auth = await fastify.requireAuth(request);
+  app.get("/session", { schema: { response: { 200: sessionSchema } } }, async (request) => {
+    const auth = await fastify.requireAuth(request);
 
-      return readAsUser(contextFrom(request), async (client) => {
-        const { rows } = await client.query<SessionRow>(
-          `
+    return readAsUser(contextFrom(request), async (client) => {
+      const { rows } = await client.query<SessionRow>(
+        `
           select
             u.id, u.name, u.email, u.phone, u.avatar_url, u.user_class,
             coalesce(
@@ -83,9 +82,11 @@ export async function sessionRoutes(fastify: FastifyInstance): Promise<void> {
                     'membershipId',           m.id,
                     'organisationId',         o.id,
                     'organisationName',       o.name,
+                    'organisationLegalName',  o.legal_name,
                     'organisationSlug',       o.slug,
                     'organisationLogoUrl',    o.logo_url,
                     'organisationBrandColor', o.brand_color,
+                    'organisationCountry',    o.country,
                     'reportingCurrency',      o.reporting_currency,
                     'jurisdictions',          coalesce(
                       (select array_agg(oj.jurisdiction_code order by oj.jurisdiction_code)
@@ -120,29 +121,28 @@ export async function sessionRoutes(fastify: FastifyInstance): Promise<void> {
           from public.users u
           where u.id = $1
           `,
-          [auth.id],
-        );
+        [auth.id],
+      );
 
-        const row = rows[0];
-        if (!row) {
-          // Verified token, but no profile row. That means the account exists
-          // in auth but was never provisioned, or has been removed. Either
-          // way there is no session to return.
-          throw notFound("Profile");
-        }
+      const row = rows[0];
+      if (!row) {
+        // Verified token, but no profile row. That means the account exists
+        // in auth but was never provisioned, or has been removed. Either
+        // way there is no session to return.
+        throw notFound("Profile");
+      }
 
-        return {
-          user: {
-            id: row.id,
-            name: row.name,
-            email: row.email,
-            phone: row.phone,
-            avatarUrl: row.avatar_url,
-            userClass: row.user_class,
-          },
-          memberships: row.memberships as z.infer<typeof membershipSchema>[],
-        };
-      });
-    },
-  );
+      return {
+        user: {
+          id: row.id,
+          name: row.name,
+          email: row.email,
+          phone: row.phone,
+          avatarUrl: row.avatar_url,
+          userClass: row.user_class,
+        },
+        memberships: row.memberships as z.infer<typeof membershipSchema>[],
+      };
+    });
+  });
 }

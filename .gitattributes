@@ -1,0 +1,18 @@
+# Normalise line endings in the repository.
+#
+# Without this, a checkout on Windows produces CRLF while the prettier rule in
+# eslint.config.js expects LF, and `npm run lint` reports thousands of
+# "Delete ␍" errors that say nothing about the code. Every source file was
+# affected, which made lint output useless for finding real problems.
+#
+# `text=auto` stores LF in git and lets each working tree use its own endings;
+# prettier's endOfLine:"auto" then accepts whatever is checked out.
+* text=auto
+
+# Binary — never touch these.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary

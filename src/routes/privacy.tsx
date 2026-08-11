@@ -13,7 +13,8 @@ export const Route = createFileRoute("/privacy")({
       { property: "og:title", content: "Privacy policy | Rentroll" },
       {
         property: "og:description",
-        content: "What data Rentroll holds, why it holds it, how long it keeps it, and the choices people have.",
+        content:
+          "What data Rentroll holds, why it holds it, how long it keeps it, and the choices people have.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -41,9 +42,10 @@ function PrivacyPage() {
 
       <LegalSection heading="2. Why we hold it">
         <p>
-          To run the workspace: to show a portfolio, calculate balances and arrears, track compliance
-          deadlines, send the notifications you enable, and produce owner statements. We do not sell
-          personal information, and we do not use tenant or applicant records for advertising.
+          To run the workspace: to show a portfolio, calculate balances and arrears, track
+          compliance deadlines, send the notifications you enable, and produce owner statements. We
+          do not sell personal information, and we do not use tenant or applicant records for
+          advertising.
         </p>
       </LegalSection>
 
@@ -57,10 +59,10 @@ function PrivacyPage() {
 
       <LegalSection heading="4. Screening and adverse action">
         <p>
-          Where your team records the result of a background, credit or reference check, that outcome
-          sits with the application. Decisions taken on the basis of a report carry local obligations,
-          including adverse action notices in the United States. Your organisation is responsible for
-          issuing those notices.
+          Where your team records the result of a background, credit or reference check, that
+          outcome sits with the application. Decisions taken on the basis of a report carry local
+          obligations, including adverse action notices in the United States. Your organisation is
+          responsible for issuing those notices.
         </p>
       </LegalSection>
 

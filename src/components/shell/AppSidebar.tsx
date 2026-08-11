@@ -1,7 +1,17 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
-  Banknote, Building2, ClipboardList, FileText, Gauge, Hammer, Home, KeyRound, Settings,
-  ShieldCheck, Users, Wrench,
+  Banknote,
+  Building2,
+  ClipboardList,
+  FileText,
+  Gauge,
+  Hammer,
+  Home,
+  KeyRound,
+  Settings,
+  ShieldCheck,
+  Users,
+  Wrench,
 } from "lucide-react";
 import { RentrollWordmark } from "@/components/brand/Brand";
 import { useSession } from "@/lib/session-context";
@@ -20,8 +30,20 @@ interface NavItem {
 }
 
 const PERSONAL: NavItem[] = [
-  { to: "/app/portal", label: "My home", icon: Home, permission: "document.view", roles: ["tenant"] },
-  { to: "/app/owner", label: "My properties", icon: KeyRound, permission: "property.view", roles: ["owner"] },
+  {
+    to: "/app/portal",
+    label: "My home",
+    icon: Home,
+    permission: "document.view",
+    roles: ["tenant"],
+  },
+  {
+    to: "/app/owner",
+    label: "My properties",
+    icon: KeyRound,
+    permission: "property.view",
+    roles: ["owner"],
+  },
   {
     to: "/app/field",
     label: "My jobs",
@@ -36,7 +58,12 @@ const PRIMARY: NavItem[] = [
   { to: "/app/properties", label: "Properties", icon: Building2, permission: "property.view" },
   { to: "/app/tenancies", label: "Tenancies", icon: ClipboardList, permission: "tenancy.view" },
   { to: "/app/money", label: "Money", icon: Banknote, permission: "payment.view" },
-  { to: "/app/applications", label: "Applications", icon: FileText, permission: "application.view" },
+  {
+    to: "/app/applications",
+    label: "Applications",
+    icon: FileText,
+    permission: "application.view",
+  },
   { to: "/app/maintenance", label: "Maintenance", icon: Hammer, permission: "workorder.view" },
   { to: "/app/people", label: "People", icon: Users, permission: "property.view" },
 ];
@@ -60,7 +87,8 @@ export function AppSidebar({
   const visible = (items: NavItem[]) =>
     items.filter(
       (item) =>
-        can(session, item.permission) && (!item.roles || (roleKey ? item.roles.includes(roleKey) : false)),
+        can(session, item.permission) &&
+        (!item.roles || (roleKey ? item.roles.includes(roleKey) : false)),
     );
 
   const isActive = (to: string) => (to === "/app" ? pathname === "/app" : pathname.startsWith(to));
@@ -75,7 +103,6 @@ export function AppSidebar({
         className,
       )}
     >
-
       <div className="flex h-16 items-center px-5 text-sidebar-foreground">
         <RentrollWordmark />
       </div>
@@ -100,7 +127,6 @@ export function AppSidebar({
             </ul>
           </>
         )}
-
 
         {visible(ADMIN).length > 0 && (
           <>
@@ -130,7 +156,6 @@ export function AppSidebar({
           </Link>
         </div>
       </div>
-
     </aside>
   );
 }

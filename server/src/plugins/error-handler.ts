@@ -45,18 +45,15 @@ export const errorHandlerPlugin = fp(
       ? { preHandler: fastify.rateLimit({ max: 20, timeWindow: 10_000 }) }
       : {};
 
-    fastify.setNotFoundHandler(
-      notFoundOptions,
-      (request, reply) => {
-        void reply.status(404).send({
-          error: {
-            code: "not_found",
-            message: `No route for ${request.method} ${request.url}.`,
-            requestId: request.id,
-          },
-        } satisfies ErrorBody);
-      },
-    );
+    fastify.setNotFoundHandler(notFoundOptions, (request, reply) => {
+      void reply.status(404).send({
+        error: {
+          code: "not_found",
+          message: `No route for ${request.method} ${request.url}.`,
+          requestId: request.id,
+        },
+      } satisfies ErrorBody);
+    });
 
     fastify.setErrorHandler((error, request, reply) => {
       // ---- validation, from the zod type provider on route schemas

@@ -97,15 +97,7 @@ export interface Organisation {
 export type UserClass = "INTERNAL" | "EXTERNAL";
 
 export type RoleKey =
-  | "admin"
-  | "manager"
-  | "agent"
-  | "finance"
-  | "field"
-  | "owner"
-  | "tenant"
-  | "applicant"
-  | "vendor";
+  "admin" | "manager" | "agent" | "finance" | "field" | "owner" | "tenant" | "applicant" | "vendor";
 
 export type Permission =
   | "property.view"

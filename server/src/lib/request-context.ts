@@ -18,8 +18,7 @@ export function contextFrom(
     organisationId: organisationId ?? null,
     requestId: request.id,
     ipAddress: request.ip,
-    userAgent: typeof request.headers["user-agent"] === "string"
-      ? request.headers["user-agent"]
-      : undefined,
+    userAgent:
+      typeof request.headers["user-agent"] === "string" ? request.headers["user-agent"] : undefined,
   };
 }

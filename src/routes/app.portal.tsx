@@ -1,22 +1,41 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 import {
-  CalendarDays, FileText, Hammer, Home, Receipt, ShieldCheck, Wallet,
+  CheckCircle2,
+  Loader2,
+  MessageSquareWarning,
+  Receipt,
+  ShieldCheck,
+  Wallet,
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
-import { CurrencyStack, MoneyText, RentText } from "@/components/kit/Money";
-import { ChargeStatusPill, Pill, TenancyStatusPill } from "@/components/kit/Pill";
+import { Pill } from "@/components/kit/Pill";
+import { PhotoCapture } from "@/components/kit/PhotoCapture";
+import { QueryState, StatSkeleton } from "@/components/kit/QueryState";
+import { RentTimeline } from "@/components/kit/RentTimeline";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
-  getJurisdiction, getPartyForSession, listChargesForTenancy, listPaymentsForTenancy,
-  listProperties, listTenancies, listUnits, listWorkOrders,
-} from "@/data";
-import { balanceOf, PAYMENT_METHOD_LABEL } from "@/lib/ledger";
-import { daysUntil, formatDate } from "@/lib/portfolio";
-import { useSession } from "@/lib/session-context";
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useJurisdiction, usePortal, useReportProblem } from "@/lib/queries";
+import { formatDate } from "@/lib/portfolio";
+import { formatDecimal } from "@/lib/money";
 
 export const Route = createFileRoute("/app/portal")({
   head: () => ({
@@ -25,269 +44,492 @@ export const Route = createFileRoute("/app/portal")({
       {
         name: "description",
         content:
-          "The tenant view: your tenancy, what you owe, what you have paid, your repair requests and your tenancy documents.",
-      },
-      { property: "og:title", content: "My home | Rentroll" },
-      {
-        property: "og:description",
-        content: "Your rent, your balance, your repairs and your documents in one place.",
+          "What you owe, how to pay, your receipts and a way to report a problem — for the person living in the property.",
       },
     ],
   }),
   component: TenantPortal,
 });
 
+/**
+ * THE TENANT INTERFACE.
+ *
+ * Four things: what I owe, pay, my receipts, report a problem. Understandable
+ * in five seconds.
+ *
+ * PLAIN LANGUAGE IS A HARD RULE HERE. No "charge", no "arrears", no "tenancy",
+ * no "allocation". A person who has just moved in should not have to learn the
+ * industry's vocabulary to find out whether they are up to date. The same data
+ * is called something else three screens away, and that is correct.
+ *
+ * The AGENT's brand sits at the top, not ours — a tenant deals with Ashgrove
+ * Estates, not with the software Ashgrove happens to use.
+ */
 function TenantPortal() {
-  const { session } = useSession();
-  const party = getPartyForSession(session);
-  const tenancy = listTenancies(session).find((t) => t.partyId === party?.id);
+  const { data, isLoading, error, refetch } = usePortal();
+  const [reporting, setReporting] = useState(false);
 
-  if (!party || !tenancy) {
-    return (
-      <AppShell title="My home" subtitle="Nothing linked to you yet">
-        <EmptyState
-          icon={<Home className="h-6 w-6" />}
-          title="No tenancy is linked to this sign in"
-          body="Once your manager links a tenancy to your details, your rent, balance and documents will appear here."
-        />
-      </AppShell>
-    );
-  }
+  const tenancy = data?.tenancies[0];
+  const charges = data?.charges ?? [];
+  const payments = data?.payments ?? [];
+  const balances = data?.balances ?? [];
+  const workOrders = data?.workOrders ?? [];
+  const organisation = data?.organisation;
 
-  const property = listProperties(session).find((p) => p.id === tenancy.propertyId);
-  const unit = listUnits(session).find((u) => u.id === tenancy.unitId);
-  const jurisdiction = property ? getJurisdiction(property.jurisdictionCode) : undefined;
-  const charges = listChargesForTenancy(session, tenancy.id);
-  const payments = listPaymentsForTenancy(session, tenancy.id);
-  const balance = balanceOf(charges);
-  const nextCharge = [...charges]
-    .filter((c) => c.status !== "paid")
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
-  const myRequests = listWorkOrders(session).filter((w) => w.reportedByPartyId === party.id);
-  const daysToEnd = daysUntil(tenancy.endDate);
+  const { jurisdiction } = useJurisdiction(tenancy?.jurisdictionCode);
   const dateFormat = jurisdiction?.dateFormat;
+
+  const unpaid = charges
+    .filter((charge) => charge.status !== "paid")
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const nextDue = unpaid[0];
+  const overdue = unpaid.filter((charge) => charge.status === "overdue");
+
+  const rentSegments = charges
+    .filter((charge) => charge.kind === "rent" && charge.periodStart && charge.periodEnd)
+    .map((charge) => ({
+      id: charge.id,
+      label: charge.label,
+      periodStart: charge.periodStart as string,
+      periodEnd: charge.periodEnd as string,
+      amount: charge.amount,
+      outstanding: charge.outstanding,
+      status: charge.status,
+      daysLate: charge.daysLate,
+    }));
 
   return (
     <AppShell
-      title={`Welcome back, ${party.name.split(" ")[0]}`}
-      subtitle={`${property?.name ?? "Your home"} · ${unit?.label ?? ""}`}
+      title="My home"
+      subtitle={organisation ? `Looked after by ${organisation.name}` : undefined}
       actions={
-        <>
-          <Button size="sm" variant="outline">
-            <Hammer className="mr-1.5 h-4 w-4" /> Report a repair
+        tenancy ? (
+          <Button className="h-11" onClick={() => setReporting(true)}>
+            <MessageSquareWarning className="mr-1.5 h-4 w-4" /> Report a problem
           </Button>
-          <Button size="sm">
-            <Wallet className="mr-1.5 h-4 w-4" /> Pay rent
-          </Button>
-        </>
+        ) : null
       }
     >
-      <div className="grid gap-3 sm:grid-cols-3">
-        <StatTile label="Balance owing" footnote={balance.length === 0 ? "You are all square" : "Across open charges"}>
-          <CurrencyStack totals={balance} tone={balance.length ? "overdue" : "paid"} emptyLabel="Nothing owing" />
-        </StatTile>
-        <StatTile
-          label="Next payment due"
-          footnote={nextCharge ? formatDate(nextCharge.dueDate, dateFormat) : "No charge scheduled"}
-        >
-          {nextCharge ? <MoneyText value={nextCharge.amount} /> : <span className="text-muted-foreground">-</span>}
-        </StatTile>
-        <StatTile
-          label="Tenancy ends"
-          footnote={
-            daysToEnd >= 0
-              ? `${daysToEnd} days left, notice period ${jurisdiction?.noticePeriodDays ?? 0} days`
-              : "Term has passed"
-          }
-        >
-          <span className="text-lg">{formatDate(tenancy.endDate, dateFormat)}</span>
-        </StatTile>
-      </div>
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="space-y-6">
-          <div>
-            <SectionHeading title="What you owe" description="Every charge raised on your tenancy" />
-            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-plate">
-              {charges.length === 0 ? (
-                <EmptyState icon={<Receipt className="h-6 w-6" />} title="No charges raised yet" className="border-0" />
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => void refetch()}
+        skeleton={<StatSkeleton tiles={2} />}
+        isEmpty={!tenancy}
+        empty={
+          <EmptyState
+            title="Nothing here yet"
+            body="When your agreement is set up, everything about your home appears here."
+          />
+        }
+      >
+        {tenancy ? (
+          <div className="space-y-6">
+            {/* WHAT I OWE — the first question, answered before anything else. */}
+            <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+              <h2 className="font-display text-sm font-semibold">What you owe</h2>
+              {balances.length === 0 ? (
+                <div className="mt-3 flex items-center gap-2 text-paid">
+                  <CheckCircle2 className="h-6 w-6" aria-hidden />
+                  <span className="font-display text-2xl font-semibold">You are up to date</span>
+                </div>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Charge</TableHead>
-                      <TableHead>Due</TableHead>
-                      <TableHead>Amount</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {charges.map((charge) => (
-                      <TableRow key={charge.id}>
-                        <TableCell className="font-medium">{charge.label}</TableCell>
-                        <TableCell className="text-sm">{formatDate(charge.dueDate, dateFormat)}</TableCell>
-                        <TableCell>
-                          <MoneyText value={charge.amount} />
-                        </TableCell>
-                        <TableCell>
-                          <ChargeStatusPill status={charge.status} />
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </div>
-          </div>
-
-          <div>
-            <SectionHeading title="What you have paid" description="Receipts are issued for every payment recorded" />
-            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-plate">
-              {payments.length === 0 ? (
-                <EmptyState icon={<Wallet className="h-6 w-6" />} title="No payments recorded yet" className="border-0" />
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Received</TableHead>
-                      <TableHead>Method</TableHead>
-                      <TableHead>Reference</TableHead>
-                      <TableHead>Amount</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {payments.map((payment) => (
-                      <TableRow key={payment.id}>
-                        <TableCell className="text-sm">{formatDate(payment.receivedOn, dateFormat)}</TableCell>
-                        <TableCell className="text-sm">{PAYMENT_METHOD_LABEL[payment.method]}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{payment.reference}</TableCell>
-                        <TableCell>
-                          <MoneyText value={payment.amount} tone="paid" />
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </div>
-          </div>
-
-          <div>
-            <SectionHeading title="Your repair requests" description="Anything you have reported on this home" />
-            {myRequests.length === 0 ? (
-              <EmptyState
-                icon={<Hammer className="h-6 w-6" />}
-                title="Nothing reported"
-                body="Report a repair and your caretaker will pick it up."
-              />
-            ) : (
-              <ul className="space-y-2">
-                {myRequests.map((order) => (
-                  <li
-                    key={order.id}
-                    className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-plate"
-                  >
-                    <span className="mt-0.5 rounded-full bg-muted p-1.5 text-muted-foreground">
-                      <Hammer className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium">{order.title}</div>
-                      <p className="text-xs text-muted-foreground">
-                        Reported {formatDate(order.reportedOn, dateFormat)} · {order.category}
-                      </p>
+                <div className="mt-3 space-y-3">
+                  {balances.map((balance) => (
+                    <div key={balance.currency}>
+                      <div
+                        className={
+                          overdue.length > 0
+                            ? "tabular font-display text-3xl font-semibold text-overdue"
+                            : "tabular font-display text-3xl font-semibold"
+                        }
+                      >
+                        {formatDecimal(balance.outstanding, balance.currency)}
+                      </div>
+                      {nextDue ? (
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          Next payment due {formatDate(nextDue.dueDate, dateFormat)}
+                          {nextDue.status === "overdue" ? ` — ${nextDue.daysLate} days late` : ""}
+                        </p>
+                      ) : null}
                     </div>
-                    <Pill tone={order.status === "closed" ? "paid" : "due"} className="ml-auto shrink-0">
-                      {order.status.replace("_", " ")}
-                    </Pill>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
+                  ))}
+                </div>
+              )}
 
-        <aside className="space-y-4">
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <h3 className="font-display text-sm font-semibold">Your tenancy</h3>
-            <dl className="mt-3 space-y-2.5 text-sm">
-              <Row label="Home" value={`${property?.name ?? ""} ${unit?.label ?? ""}`} />
-              <Row label="Started" value={formatDate(tenancy.startDate, dateFormat)} />
-              <Row label="Ends" value={formatDate(tenancy.endDate, dateFormat)} />
-              <div className="flex items-start justify-between gap-3">
-                <dt className="text-muted-foreground">Rent</dt>
-                <dd className="text-right font-medium">
-                  <RentText rent={tenancy.rent} cycle={tenancy.rentCycle} />
-                </dd>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button className="h-11 flex-1 sm:flex-none" disabled={balances.length === 0}>
+                  <Wallet className="mr-1.5 h-4 w-4" /> Pay now
+                </Button>
               </div>
-              <div className="flex items-start justify-between gap-3">
-                <dt className="text-muted-foreground">Deposit held</dt>
-                <dd className="text-right font-medium">
-                  <MoneyText value={tenancy.depositHeld} />
-                </dd>
-              </div>
-              <div className="flex items-start justify-between gap-3">
-                <dt className="text-muted-foreground">Status</dt>
-                <dd>
-                  <TenancyStatusPill status={tenancy.status} />
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          {tenancy.registration ? (
-            <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-              <h3 className="flex items-center gap-2 font-display text-sm font-semibold">
-                <ShieldCheck className="h-4 w-4" /> Registration
-              </h3>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Your tenancy is filed with {tenancy.registration.body}.
+              {/* The app is the ledger, never the wallet. Money settles directly
+                  to the agent's own processor; we never hold or move it. */}
+              <p className="mt-2 text-xs text-muted-foreground">
+                Payments go straight to {organisation?.name ?? "your agent"}. Rentroll never holds
+                your money.
               </p>
-              <div className="mt-3 space-y-2 text-sm">
-                <Row label="Reference" value={tenancy.registration.reference ?? "Pending"} />
-                <Row label="Status" value={tenancy.registration.status.replace("_", " ")} />
-              </div>
+            </section>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <StatTile
+                label="Your rent"
+                footnote={`Paid ${CYCLE_WORDS[tenancy.rentCycle] ?? tenancy.rentCycle}`}
+              >
+                <span className="tabular font-display font-semibold">
+                  {formatDecimal(tenancy.rent.amount, tenancy.rent.currency)}
+                </span>
+              </StatTile>
+              <StatTile
+                label="Your agreement ends"
+                footnote={
+                  tenancy.daysRemaining >= 0
+                    ? `${tenancy.daysRemaining} days from today`
+                    : "Already passed"
+                }
+              >
+                <span className="tabular font-display font-semibold">
+                  {formatDate(tenancy.endDate, dateFormat)}
+                </span>
+              </StatTile>
             </div>
-          ) : null}
 
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <h3 className="flex items-center gap-2 font-display text-sm font-semibold">
-              <FileText className="h-4 w-4" /> Documents
-            </h3>
-            <ul className="mt-3 space-y-2 text-sm">
-              {(jurisdiction?.eSignableDocumentTypes ?? []).map((doc) => (
-                <li key={doc} className="flex items-center justify-between gap-3">
-                  <span className="capitalize text-muted-foreground">{doc.replace(/_/g, " ")}</span>
-                  <Button size="sm" variant="ghost">
-                    View
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
+            {rentSegments.length > 0 ? (
+              <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <SectionHeading
+                  title="Your payments across the year"
+                  description="Filled means paid. The line shows today."
+                />
+                <RentTimeline
+                  startDate={tenancy.startDate}
+                  endDate={tenancy.endDate}
+                  segments={rentSegments}
+                  dateFormat={dateFormat}
+                  density="full"
+                  label="Your rent payments across the agreement"
+                />
+              </section>
+            ) : null}
 
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <h3 className="flex items-center gap-2 font-display text-sm font-semibold">
-              <CalendarDays className="h-4 w-4" /> Moving out
-            </h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Give at least {jurisdiction?.noticePeriodDays ?? 30} days notice in {jurisdiction?.label ?? "this area"}.
-              Your deposit is returned within the local statutory window after the final inspection.
-            </p>
-            <Button size="sm" variant="outline" className="mt-3 w-full">
-              Start a notice to quit
-            </Button>
+            {/* MY RECEIPTS */}
+            <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+              <SectionHeading
+                title="Your receipts"
+                description="Every payment you have made, and what it covered"
+              />
+              {payments.length === 0 ? (
+                <EmptyState
+                  icon={<Receipt className="h-6 w-6" />}
+                  title="No payments yet"
+                  body="Once you have paid, your receipts appear here to keep or share."
+                />
+              ) : (
+                <ul className="divide-y divide-border">
+                  {payments.map((payment) => (
+                    <li key={payment.id} className="py-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium">
+                            {formatDate(payment.receivedOn, dateFormat)}
+                          </div>
+                          <div className="font-mono text-xs text-muted-foreground">
+                            {payment.reference}
+                          </div>
+                        </div>
+                        <div className="tabular text-right text-sm font-semibold">
+                          {formatDecimal(payment.amount.amount, payment.amount.currency)}
+                        </div>
+                      </div>
+                      {payment.allocations.length > 0 ? (
+                        <ul className="mt-1.5 space-y-0.5 pl-3">
+                          {payment.allocations.map((allocation) => (
+                            <li
+                              key={allocation.chargeId}
+                              className="flex justify-between text-xs text-muted-foreground"
+                            >
+                              <span className="truncate">→ {allocation.label}</span>
+                              <span className="tabular ml-3 shrink-0">
+                                {formatDecimal(allocation.amount, payment.amount.currency)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {/* PROBLEMS REPORTED */}
+            {workOrders.length > 0 ? (
+              <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <SectionHeading title="Problems you reported" />
+                <ul className="divide-y divide-border">
+                  {workOrders.map((order) => (
+                    <li key={order.id} className="flex items-center justify-between gap-3 py-3">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium">{order.title}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {formatDate(order.reportedOn, dateFormat)} · {order.reference}
+                        </div>
+                      </div>
+                      <Pill tone={order.status === "closed" ? "paid" : "due"}>
+                        {order.status === "closed" ? "Fixed" : "Being looked at"}
+                      </Pill>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
+            {/* The tenant carries the legal duty to register in Lagos, so the
+                status is shown to them, not only to the agent. */}
+            {tenancy.registrationStatus ? (
+              <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <h3 className="flex items-center gap-2 font-display text-sm font-semibold">
+                  <ShieldCheck className="h-4 w-4" /> Your agreement registration
+                </h3>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Pill
+                    tone={
+                      tenancy.registrationStatus === "registered"
+                        ? "paid"
+                        : tenancy.registrationStatus === "rejected"
+                          ? "overdue"
+                          : "due"
+                    }
+                  >
+                    {tenancy.registrationStatus.replace(/_/g, " ")}
+                  </Pill>
+                  {tenancy.registrationReference ? (
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {tenancy.registrationReference}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Registering your agreement is your responsibility under Lagos rules.{" "}
+                  {organisation?.name ?? "Your agent"} prepares the paperwork for you.
+                </p>
+              </section>
+            ) : null}
+
+            {organisation?.support_phone || organisation?.support_email ? (
+              <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <h3 className="font-display text-sm font-semibold">Need to talk to someone?</h3>
+                <div className="mt-2 space-y-1 text-sm">
+                  {organisation.support_phone ? (
+                    <a
+                      href={`tel:${organisation.support_phone}`}
+                      className="focus-ringed block hover:underline"
+                    >
+                      {organisation.support_phone}
+                    </a>
+                  ) : null}
+                  {organisation.support_email ? (
+                    <a
+                      href={`mailto:${organisation.support_email}`}
+                      className="focus-ringed block hover:underline"
+                    >
+                      {organisation.support_email}
+                    </a>
+                  ) : null}
+                </div>
+              </section>
+            ) : null}
           </div>
-        </aside>
-      </div>
+        ) : null}
+      </QueryState>
+
+      {tenancy ? (
+        <ReportProblemDialog open={reporting} onOpenChange={setReporting} tenancyId={tenancy.id} />
+      ) : null}
     </AppShell>
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+const CYCLE_WORDS: Record<string, string> = {
+  annual: "once a year",
+  biannual: "twice a year",
+  quarterly: "every three months",
+  monthly: "every month",
+};
+
+const PROBLEM_CATEGORIES = [
+  "Plumbing",
+  "Electrical",
+  "Water supply",
+  "Generator or power",
+  "Air conditioning",
+  "Doors, locks and windows",
+  "Pests",
+  "Something else",
+];
+
+/**
+ * Report a problem — camera first.
+ *
+ * Urgency is asked in the tenant's terms, not as an enum. "There is water
+ * coming in right now" is something a person can answer; "emergency / high /
+ * normal / low" is a triage scale they have to guess at.
+ */
+function ReportProblemDialog({
+  open,
+  onOpenChange,
+  tenancyId,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  tenancyId: string;
+}) {
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState("");
+  const [severity, setSeverity] = useState<"normal" | "emergency">("normal");
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [reference, setReference] = useState<string | null>(null);
+
+  const mutation = useReportProblem();
+
+  function reset() {
+    setTitle("");
+    setDescription("");
+    setCategory("");
+    setSeverity("normal");
+    setPhotos([]);
+    setReference(null);
+    onOpenChange(false);
+  }
+
   return (
-    <div className="flex items-start justify-between gap-3">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="text-right font-medium">{value}</dd>
-    </div>
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : reset())}>
+      <DialogContent className="max-w-md">
+        {reference ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Thank you — we have it</DialogTitle>
+              <DialogDescription>
+                Your reference is <span className="font-mono">{reference}</span>. You can see
+                progress on this screen.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button onClick={reset} className="h-11">
+                Done
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>Report a problem</DialogTitle>
+              <DialogDescription>
+                A photograph helps more than anything else. Take one if you can.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4">
+              <PhotoCapture
+                kind="work-order"
+                value={photos}
+                onChange={setPhotos}
+                label="Take a photograph"
+                max={4}
+              />
+
+              <div className="space-y-2">
+                <Label htmlFor="problem-title">What is wrong?</Label>
+                <Input
+                  id="problem-title"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder="The kitchen tap is leaking"
+                  className="h-11"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="problem-category">What kind of problem?</Label>
+                <Select value={category} onValueChange={setCategory}>
+                  <SelectTrigger id="problem-category" className="h-11">
+                    <SelectValue placeholder="Choose one" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROBLEM_CATEGORIES.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {option}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="problem-detail">Anything else we should know?</Label>
+                <Textarea
+                  id="problem-detail"
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  rows={3}
+                  placeholder="It started yesterday and it is getting worse."
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 rounded-md border border-border p-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={severity === "emergency"}
+                  onChange={(event) => setSeverity(event.target.checked ? "emergency" : "normal")}
+                  className="mt-0.5 h-4 w-4"
+                />
+                <span>
+                  This is dangerous or causing damage right now
+                  <span className="block text-xs text-muted-foreground">
+                    Flooding, no power, a broken lock, or anything unsafe.
+                  </span>
+                </span>
+              </label>
+
+              {mutation.error ? (
+                <p role="alert" className="text-sm text-overdue">
+                  {mutation.error.message}
+                </p>
+              ) : null}
+            </div>
+
+            <DialogFooter className="gap-2">
+              <Button variant="outline" onClick={reset} className="h-11">
+                Cancel
+              </Button>
+              <Button
+                className="h-11"
+                disabled={title.trim().length < 3 || mutation.isPending}
+                onClick={() =>
+                  mutation.mutate(
+                    {
+                      tenancyId,
+                      title: title.trim(),
+                      description: description.trim(),
+                      urgency: severity,
+                      photos,
+                      ...(category ? { category } : {}),
+                    },
+                    { onSuccess: (result) => setReference(result.reference) },
+                  )
+                }
+              >
+                {mutation.isPending ? (
+                  <>
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> Sending…
+                  </>
+                ) : (
+                  "Send"
+                )}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

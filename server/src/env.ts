@@ -30,6 +30,14 @@ const schema = z
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(100).default(15_000),
 
+    /**
+     * PEM of the database's CA certificate. Supabase's pooler presents a chain
+     * Node's bundled roots do not verify, so without this the connection either
+     * fails (production) or proceeds unverified (development). Get it from
+     * Dashboard -> Project Settings -> Database -> SSL Configuration.
+     */
+    DATABASE_SSL_CA: z.string().min(40).optional(),
+
     SUPABASE_URL: z.string().url(),
     /** Publishable key. Safe to expose; RLS is what protects it. */
     SUPABASE_ANON_KEY: z.string().min(20),

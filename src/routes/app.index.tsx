@@ -1,19 +1,15 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { AlertTriangle, Building2, CalendarClock, Hammer, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Building2, FileText, Hammer } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { CurrencyStack } from "@/components/kit/Money";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
-import { Pill, TenancyStatusPill } from "@/components/kit/Pill";
+import { Pill } from "@/components/kit/Pill";
 import { Button } from "@/components/ui/button";
-import {
-  getJurisdiction, listCharges, listComplianceTasks, listParties, listProperties,
-  listTenancies, listUnits, listWorkOrders,
-} from "@/data";
-import { ROLES, can } from "@/lib/permissions";
-import {
-  daysUntil, expiringSoon, formatDate, occupancy, outstanding, overdue, rentRoll,
-} from "@/lib/portfolio";
-import { useSession } from "@/lib/session-context";
+import { QueryState, StatSkeleton, TableSkeleton } from "@/components/kit/QueryState";
+import { RentTimeline } from "@/components/kit/RentTimeline";
+import { useCharges, useDashboard, useJurisdictions, type Money } from "@/lib/queries";
+import { useCan, useSession } from "@/lib/session-context";
+import { formatDate } from "@/lib/portfolio";
 
 export const Route = createFileRoute("/app/")({
   head: () => ({
@@ -34,249 +30,292 @@ export const Route = createFileRoute("/app/")({
   component: Dashboard,
 });
 
+/**
+ * CurrencyStack still takes numbers, so decimal strings are converted at the
+ * very last step before rendering. Safe because these values are displayed and
+ * discarded — every total here was already summed by Postgres in numeric.
+ * Nothing in this file adds two amounts together.
+ */
+function toTotals(rows: Array<{ currency: "NGN" | "USD"; amount: string }>) {
+  return rows.map((row) => ({ currency: row.currency, amount: Number(row.amount) }));
+}
+
 function Dashboard() {
-  const { session, organisation } = useSession();
-  const role = session ? ROLES[session.membership.roleKey] : null;
+  const { organisation, membership } = useSession();
+  const showMoney = useCan("payment.view");
 
-  const properties = listProperties(session);
-  const units = listUnits(session);
-  const tenancies = listTenancies(session);
-  const charges = listCharges(session);
-  const workOrders = listWorkOrders(session).filter((w) => w.status !== "closed");
-  const compliance = listComplianceTasks(session).filter((c) => c.status !== "done");
-  const parties = listParties(session);
+  const { data, isLoading, error, refetch } = useDashboard();
+  const { data: arrearsData, isLoading: arrearsLoading } = useCharges("overdue");
+  const { data: reference } = useJurisdictions();
 
-  const occ = occupancy(units);
-  const expiring = expiringSoon(tenancies).slice(0, 6);
-  const arrears = charges
-    .filter((c) => c.status === "overdue" || c.status === "part_paid")
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-    .slice(0, 6);
+  const counts = data?.counts;
+  const expiring = data?.expiringTenancies ?? [];
+  const arrears = (arrearsData?.charges ?? []).slice(0, 6);
 
-  const partyOf = (tenancyId: string) => {
-    const tenancy = tenancies.find((t) => t.id === tenancyId);
-    return parties.find((p) => p.id === tenancy?.partyId)?.name ?? "-";
-  };
-  const propertyOf = (tenancyId: string) => {
-    const tenancy = tenancies.find((t) => t.id === tenancyId);
-    return properties.find((p) => p.id === tenancy?.propertyId);
-  };
-  const showMoney = can(session, "payment.view");
+  const occupancyRate =
+    counts && counts.units > 0 ? Math.round((counts.occupied / counts.units) * 100) : 0;
+
+  const jurisdictionsInScope = new Set(
+    (reference?.jurisdictions ?? []).map((j) => j["code"] as string),
+  );
 
   return (
     <AppShell
       title="Dashboard"
-      subtitle={organisation ? `${organisation.name} · ${role?.label}` : undefined}
+      subtitle={
+        organisation ? `${organisation.name} · ${membership?.roleLabel ?? ""}`.trim() : undefined
+      }
     >
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <StatTile label="Properties" footnote={`${occ.total} units in scope`}>
-          <span className="tabular font-display font-semibold">{properties.length}</span>
-        </StatTile>
-        <StatTile
-          label="Occupancy"
-          footnote={`${occ.vacant} vacant · ${occ.notice} on notice`}
-        >
-          <span className="tabular font-display font-semibold">
-            {Math.round(occ.rate * 100)}%
-          </span>
-        </StatTile>
-        {showMoney ? (
-          <>
-            <StatTile label="Rent roll / yr" footnote="Annualised, contracted">
-              <CurrencyStack totals={rentRoll(tenancies)} />
-            </StatTile>
-            <StatTile
-              label="Overdue"
-              footnote={`${outstanding(charges).length > 0 ? "Outstanding incl. not-yet-late charges" : "Nothing outstanding"}`}
-            >
-              <CurrencyStack totals={overdue(charges)} tone="overdue" emptyLabel="Clear" />
-            </StatTile>
-          </>
-        ) : (
-          <>
-            <StatTile label="Open work orders" footnote="Assigned to your scope">
-              <span className="tabular font-display font-semibold">{workOrders.length}</span>
-            </StatTile>
-            <StatTile label="Compliance" footnote="Items still open">
-              <span className="tabular font-display font-semibold">{compliance.length}</span>
-            </StatTile>
-          </>
-        )}
-      </div>
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => void refetch()}
+        skeleton={<StatSkeleton tiles={4} />}
+      >
+        <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <StatTile label="Properties" footnote={`${counts?.units ?? 0} units in scope`}>
+            <span className="tabular font-display font-semibold">{counts?.properties ?? 0}</span>
+          </StatTile>
+          <StatTile
+            label="Occupancy"
+            footnote={`${(counts?.units ?? 0) - (counts?.occupied ?? 0)} vacant`}
+          >
+            <span className="tabular font-display font-semibold">{occupancyRate}%</span>
+          </StatTile>
 
-      <div className="mt-6 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <div className="space-y-5">
           {showMoney ? (
-            <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
-              <SectionHeading
-                title="Money needing attention"
-                description="Overdue and part-paid charges, oldest first"
-                action={
-                  <Button asChild variant="ghost" size="sm">
-                    <Link to="/app/properties">View portfolio</Link>
-                  </Button>
+            <>
+              <StatTile label="Collected this month" footnote="Payments recorded, not voided">
+                <CurrencyStack
+                  totals={toTotals(data?.collectedThisMonth ?? [])}
+                  emptyLabel="None yet"
+                />
+              </StatTile>
+              <StatTile
+                label="Overdue"
+                footnote={
+                  (data?.overdue.length ?? 0) > 0
+                    ? "Past due date with money still owed"
+                    : "Nothing overdue"
                 }
-              />
-              {arrears.length === 0 ? (
-                <EmptyState title="Nothing overdue" body="Every charge in your scope is settled or not yet due." />
-              ) : (
-                <ul className="divide-y divide-border">
-                  {arrears.map((charge) => {
-                    const property = propertyOf(charge.tenancyId);
-                    const juris = property ? getJurisdiction(property.jurisdictionCode) : undefined;
-                    return (
+              >
+                <CurrencyStack
+                  totals={toTotals(data?.overdue ?? [])}
+                  tone="overdue"
+                  emptyLabel="Clear"
+                />
+              </StatTile>
+            </>
+          ) : (
+            <>
+              <StatTile label="Open work orders" footnote="Assigned to your scope">
+                <span className="tabular font-display font-semibold">
+                  {counts?.open_work_orders ?? 0}
+                </span>
+              </StatTile>
+              <StatTile label="Compliance overdue" footnote="Past their statutory deadline">
+                <span className="tabular font-display font-semibold">
+                  {counts?.compliance_overdue ?? 0}
+                </span>
+              </StatTile>
+            </>
+          )}
+        </div>
+
+        <div className="mt-6 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <div className="space-y-5">
+            {showMoney ? (
+              <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <SectionHeading
+                  title="Money needing attention"
+                  description="Overdue charges, oldest first"
+                  action={
+                    <Button asChild variant="ghost" size="sm">
+                      <Link to="/app/money">View money</Link>
+                    </Button>
+                  }
+                />
+                {arrearsLoading ? (
+                  <TableSkeleton rows={3} />
+                ) : arrears.length === 0 ? (
+                  <EmptyState
+                    title="Nothing overdue"
+                    body="Every charge in your scope is settled or not yet due."
+                  />
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {arrears.map((charge) => (
                       <li key={charge.id} className="flex items-center justify-between gap-4 py-3">
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium">
-                            {partyOf(charge.tenancyId)}
+                            {charge.tenantName}
                             <span className="ml-2 font-normal text-muted-foreground">
                               {charge.label}
                             </span>
                           </div>
-                          <div className="text-xs text-muted-foreground">
-                            {property?.name ?? "-"} · due {formatDate(charge.dueDate, juris?.dateFormat)}
+                          <div className="truncate text-xs text-muted-foreground">
+                            {charge.propertyName} · due {formatDate(charge.dueDate)}
                           </div>
                         </div>
                         <div className="text-right">
                           <CurrencyStack
-                            totals={[
-                              {
-                                currency: charge.amount.currency,
-                                amount: charge.amount.amount - charge.paidAmount,
-                              },
-                            ]}
-                            tone={charge.status === "overdue" ? "overdue" : "due"}
+                            totals={toTotals([charge.outstanding as Money])}
+                            tone="overdue"
                             className="items-end text-base"
                           />
                           <div className="text-xs text-muted-foreground">
-                            {charge.status === "overdue"
-                              ? `${Math.abs(daysUntil(charge.dueDate))} days late`
-                              : "Part paid"}
+                            {charge.daysLate} days late
                           </div>
                         </div>
                       </li>
-                    );
-                  })}
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ) : null}
+
+            <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+              <SectionHeading
+                title="Tenancies ending soon"
+                description="Next 120 days, so notice can be served in time"
+                action={
+                  <Button asChild variant="ghost" size="sm">
+                    <Link to="/app/tenancies">All tenancies</Link>
+                  </Button>
+                }
+              />
+              {expiring.length === 0 ? (
+                <EmptyState
+                  title="No terms ending soon"
+                  body="Nothing expires in the next four months."
+                />
+              ) : (
+                <ul className="divide-y divide-border">
+                  {/* STACKED rent timelines — the spec's third placement. Each
+                      row carries its own bar beneath the summary line, so the
+                      question "how much of this term did they actually pay?"
+                      is answered before deciding whether to renew. */}
+                  {expiring.map((tenancy) => (
+                    <li key={tenancy.id} className="py-3">
+                      <Link
+                        to="/app/tenancies/$tenancyId"
+                        params={{ tenancyId: tenancy.id }}
+                        className="focus-ringed block rounded-md"
+                      >
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-medium">{tenancy.tenantName}</div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {tenancy.propertyName} · {tenancy.unitLabel}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 text-right">
+                            <div>
+                              <div className="tabular text-sm">{formatDate(tenancy.endDate)}</div>
+                              <div className="text-xs text-muted-foreground">
+                                in {tenancy.daysRemaining} days
+                              </div>
+                            </div>
+                            {/* Under 120 days is the point at which notice
+                                periods start to bite in both markets, so it is
+                                flagged rather than merely listed. */}
+                            <Pill tone={tenancy.daysRemaining <= 60 ? "overdue" : "due"}>
+                              {tenancy.daysRemaining <= 60 ? "Act now" : "Expiring"}
+                            </Pill>
+                          </div>
+                        </div>
+                      </Link>
+                      <RentTimeline
+                        startDate={tenancy.startDate}
+                        endDate={tenancy.endDate}
+                        segments={tenancy.timeline}
+                        density="compact"
+                        className="mt-2"
+                        label={`Rent timeline for ${tenancy.tenantName}, ending ${tenancy.endDate}`}
+                      />
+                    </li>
+                  ))}
                 </ul>
               )}
             </section>
-          ) : null}
+          </div>
 
-          <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <SectionHeading
-              title="Tenancies ending soon"
-              description="Next 120 days, so notice can be served in time"
-            />
-            {expiring.length === 0 ? (
-              <EmptyState title="No terms ending soon" body="Nothing expires in the next four months." />
-            ) : (
-              <ul className="divide-y divide-border">
-                {expiring.map((tenancy) => {
-                  const property = properties.find((p) => p.id === tenancy.propertyId);
-                  const juris = property ? getJurisdiction(property.jurisdictionCode) : undefined;
-                  const days = daysUntil(tenancy.endDate);
-                  return (
-                    <li key={tenancy.id} className="flex items-center justify-between gap-4 py-3">
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium">
-                          {parties.find((p) => p.id === tenancy.partyId)?.name ?? "-"}
-                        </div>
-                        <div className="truncate text-xs text-muted-foreground">
-                          {property?.name} · {units.find((u) => u.id === tenancy.unitId)?.label}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-3 text-right">
-                        <div>
-                          <div className="tabular text-sm">
-                            {formatDate(tenancy.endDate, juris?.dateFormat)}
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            in {days} days
-                            {juris ? ` · ${juris.noticePeriodDays}-day notice` : ""}
-                          </div>
-                        </div>
-                        <TenancyStatusPill status={tenancy.status} />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-        </div>
-
-        <div className="space-y-5">
-          <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <SectionHeading title="Open work orders" />
-            {workOrders.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nothing open in your scope.</p>
-            ) : (
+          <div className="space-y-5">
+            <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+              <SectionHeading title="Operations" description="Open items in your scope" />
               <ul className="space-y-3">
-                {workOrders.slice(0, 5).map((order) => (
-                  <li key={order.id} className="flex items-start gap-3">
-                    <Hammer className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{order.title}</div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {properties.find((p) => p.id === order.propertyId)?.name}
-                      </div>
-                    </div>
-                    <Pill tone={order.urgency === "emergency" || order.urgency === "high" ? "overdue" : "muted"}>
-                      {order.urgency}
-                    </Pill>
-                  </li>
-                ))}
+                <CountRow
+                  icon={<Hammer className="h-4 w-4" />}
+                  label="Open work orders"
+                  value={counts?.open_work_orders ?? 0}
+                  to="/app/maintenance"
+                />
+                <CountRow
+                  icon={<FileText className="h-4 w-4" />}
+                  label="Applications awaiting review"
+                  value={counts?.applications_awaiting ?? 0}
+                  to="/app/applications"
+                />
+                <CountRow
+                  icon={<AlertTriangle className="h-4 w-4" />}
+                  label="Compliance overdue"
+                  value={counts?.compliance_overdue ?? 0}
+                  tone={(counts?.compliance_overdue ?? 0) > 0 ? "overdue" : "muted"}
+                />
               </ul>
-            )}
-          </section>
+            </section>
 
-          <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <SectionHeading title="Compliance" description="Statutory items still open" />
-            {compliance.length === 0 ? (
-              <p className="text-sm text-muted-foreground">All clear.</p>
-            ) : (
-              <ul className="space-y-3">
-                {compliance.slice(0, 5).map((task) => (
-                  <li key={task.id} className="flex items-start gap-3">
-                    {task.status === "overdue" ? (
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-overdue" />
-                    ) : (
-                      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{task.label}</div>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span>{task.jurisdictionCode}</span>
-                        {task.dueDate ? (
-                          <span className="flex items-center gap-1">
-                            <CalendarClock className="h-3 w-3" />
-                            {formatDate(task.dueDate)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <Pill tone={task.status === "overdue" ? "overdue" : "due"}>
-                      {task.status.replace("_", " ")}
+            <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+              <SectionHeading title="Jurisdictions" description="Rules applied automatically" />
+              <div className="flex flex-wrap gap-2">
+                {(reference?.jurisdictions ?? [])
+                  .filter((j) => jurisdictionsInScope.has(j["code"] as string))
+                  .map((j) => (
+                    <Pill key={j["code"] as string} tone="info">
+                      <Building2 className="h-3 w-3" />
+                      {(j["label"] as string) ?? (j["code"] as string)}
                     </Pill>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <SectionHeading title="Jurisdictions" description="Rules applied automatically" />
-            <div className="flex flex-wrap gap-2">
-              {[...new Set(properties.map((p) => p.jurisdictionCode))].map((code) => (
-                <Pill key={code} tone="info">
-                  <Building2 className="h-3 w-3" />
-                  {getJurisdiction(code)?.label ?? code}
-                </Pill>
-              ))}
-            </div>
-          </section>
+                  ))}
+              </div>
+            </section>
+          </div>
         </div>
-      </div>
+      </QueryState>
     </AppShell>
+  );
+}
+
+function CountRow({
+  icon,
+  label,
+  value,
+  to,
+  tone = "muted",
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: number;
+  to?: string;
+  tone?: "muted" | "overdue";
+}) {
+  const body = (
+    <>
+      <span className="shrink-0 text-muted-foreground">{icon}</span>
+      <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+      <Pill tone={value > 0 && tone === "overdue" ? "overdue" : "muted"}>{value}</Pill>
+    </>
+  );
+
+  if (!to) return <li className="flex items-center gap-3">{body}</li>;
+
+  return (
+    <li>
+      <Link
+        to={to}
+        className="focus-ringed flex items-center gap-3 rounded-md py-1 transition-colors hover:text-foreground"
+      >
+        {body}
+      </Link>
+    </li>
   );
 }

@@ -3,8 +3,12 @@ import { Bell, Building, ChevronsUpDown, LogOut, Menu, Search } from "lucide-rea
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
-  DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { useSession } from "@/lib/session-context";
@@ -12,10 +16,16 @@ import { ROLES } from "@/lib/permissions";
 import { CurrencyToggle } from "@/components/kit/CurrencyToggle";
 
 const NOTIFICATIONS = [
-  { title: "Rent 12 days late at Lekki Court 4B", detail: "Chika Okoye, reminder last sent on WhatsApp" },
+  {
+    title: "Rent 12 days late at Lekki Court 4B",
+    detail: "Chika Okoye, reminder last sent on WhatsApp",
+  },
   { title: "Stamp duty overdue on a Lagos tenancy", detail: "Filing was due on 20 Jul 2026" },
   { title: "Tenancy ending in 46 days", detail: "Brickell 1802, notice period has started" },
-  { title: "Emergency repair reported", detail: "Water leak at Adeniyi Terrace, no vendor assigned" },
+  {
+    title: "Emergency repair reported",
+    detail: "Water leak at Adeniyi Terrace, no vendor assigned",
+  },
 ];
 
 export function AppTopbar({
@@ -58,9 +68,10 @@ export function AppTopbar({
         >
           <Search className="h-3.5 w-3.5" />
           <span className="flex-1 text-left">Search or ask…</span>
-          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.65rem]">⌘K</kbd>
+          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.65rem]">
+            ⌘K
+          </kbd>
         </button>
-
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -86,8 +97,6 @@ export function AppTopbar({
           </DropdownMenuContent>
         </DropdownMenu>
 
-
-
         <div className="hidden md:block">
           <CurrencyToggle />
         </div>
@@ -96,7 +105,6 @@ export function AppTopbar({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="hidden h-9 gap-2 sm:flex">
-
                 <Building className="h-3.5 w-3.5" />
                 <span className="max-w-[10rem] truncate">{organisation.name}</span>
                 <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" />
@@ -107,7 +115,17 @@ export function AppTopbar({
               <DropdownMenuSeparator />
               {organisations.map((org) => (
                 <DropdownMenuItem key={org.id} onSelect={() => switchOrganisation(org.id)}>
-                  <img src={org.logoUrl} alt="" className="mr-2 h-5 w-5 rounded object-cover" />
+                  {org.logoUrl ? (
+                    <img src={org.logoUrl} alt="" className="mr-2 h-5 w-5 rounded object-cover" />
+                  ) : (
+                    // An organisation that has not uploaded a logo yet is a
+                    // normal state, not a broken image.
+                    <span
+                      aria-hidden
+                      className="mr-2 h-5 w-5 shrink-0 rounded"
+                      style={{ backgroundColor: org.brandColor }}
+                    />
+                  )}
                   <span className="flex-1 truncate">{org.name}</span>
                   {org.id === organisation.id ? <Badge variant="secondary">Current</Badge> : null}
                 </DropdownMenuItem>
@@ -125,7 +143,7 @@ export function AppTopbar({
             <DropdownMenuTrigger asChild>
               <button type="button" className="focus-ringed flex items-center gap-2 rounded-full">
                 <Avatar className="h-9 w-9">
-                  <AvatarImage src={user.avatarUrl} alt={user.name} />
+                  <AvatarImage src={user.avatarUrl ?? undefined} alt={user.name} />
                   <AvatarFallback>{user.name.slice(0, 2)}</AvatarFallback>
                 </Avatar>
               </button>

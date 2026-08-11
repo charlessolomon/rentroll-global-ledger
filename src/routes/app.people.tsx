@@ -1,18 +1,29 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { Mail, Phone, Search, Users } from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import { Search, Users } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
-import { EmptyState, StatTile } from "@/components/kit/Layout";
-import { MoneyText } from "@/components/kit/Money";
+import { EmptyState } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
-import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Input } from "@/components/ui/input";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
-import { listOwnerships, listParties, listProperties, listTenancies, listUnits } from "@/data";
-import { useSession } from "@/lib/session-context";
-import type { Party } from "@/types";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
+import { useParties } from "@/lib/queries";
+import { formatDecimal } from "@/lib/money";
 
 export const Route = createFileRoute("/app/people")({
   head: () => ({
@@ -21,192 +32,166 @@ export const Route = createFileRoute("/app/people")({
       {
         name: "description",
         content:
-          "Everyone attached to the portfolio: tenants, owners, applicants and prospects, with what they rent or own across Nigeria and the USA.",
-      },
-      { property: "og:title", content: "People | Rentroll" },
-      {
-        property: "og:description",
-        content: "Tenants, owners and applicants with their tenancies, holdings and contact details.",
+          "Everyone connected to the portfolio: applicants, tenants, owners and vendors, as one record each.",
       },
     ],
   }),
-  component: PeopleIndex,
+  component: PeoplePage,
 });
 
-const STAGE: Record<Party["stage"], { label: string; tone: "neutral" | "paid" | "due" | "overdue" | "info" | "muted" }> = {
-  applicant: { label: "Applicant", tone: "info" },
-  prospect: { label: "Prospect", tone: "muted" },
-  approved: { label: "Approved", tone: "due" },
-  tenant: { label: "Tenant", tone: "paid" },
-  owner: { label: "Owner", tone: "neutral" },
-  vendor: { label: "Vendor", tone: "muted" },
+/**
+ * ONE PERSON RECORD THROUGHOUT.
+ *
+ * applicant → prospect → approved → tenant is a change of STAGE on a single
+ * row, not four different records. This screen shows that directly: the stage
+ * is a column, not a separate tab, so a person keeps their history when they
+ * are approved rather than being re-keyed into a new record.
+ */
+const STAGE_TONE: Record<string, "paid" | "due" | "info" | "muted"> = {
+  tenant: "paid",
+  owner: "info",
+  approved: "due",
+  prospect: "due",
+  applicant: "muted",
+  vendor: "muted",
 };
 
-const STAGE_FILTERS = [
-  { value: "all", label: "Everyone" },
-  { value: "tenant", label: "Tenants" },
-  { value: "owner", label: "Owners" },
-  { value: "applicant", label: "Applicants" },
-];
-
-function PeopleIndex() {
-  const { session } = useSession();
-  const parties = listParties(session);
-  const tenancies = listTenancies(session);
-  const ownerships = listOwnerships(session);
-  const properties = listProperties(session);
-  const units = listUnits(session);
-
+function PeoplePage() {
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState("all");
 
-  const rows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return parties
-      .filter((p) => (stage === "all" ? true : p.stage === stage))
-      .map((party) => ({
-        party,
-        tenancies: tenancies.filter((t) => t.partyId === party.id),
-        holdings: ownerships.filter((o) => o.partyId === party.id),
-      }))
-      .filter(({ party }) =>
-        needle
-          ? [party.name, party.email, party.employer].filter(Boolean).some((v) => v!.toLowerCase().includes(needle))
-          : true,
-      );
-  }, [parties, tenancies, ownerships, query, stage]);
+  const { data, isLoading, error, refetch } = useParties(stage === "all" ? undefined : stage);
+  const parties = data?.parties ?? [];
 
-  const tenantCount = parties.filter((p) => p.stage === "tenant").length;
-  const ownerCount = parties.filter((p) => p.stage === "owner").length;
+  const filtered = parties.filter((party) => {
+    if (query.trim() === "") return true;
+    const haystack = `${party["name"]} ${party["email"] ?? ""} ${party["phone"] ?? ""}`;
+    return haystack.toLowerCase().includes(query.trim().toLowerCase());
+  });
 
   return (
     <AppShell
       title="People"
-      subtitle="Tenants, owners and applicants, and what each of them rents or owns"
+      subtitle={isLoading ? "Loading…" : `${parties.length} in your organisation`}
     >
-      <div className="grid gap-3 sm:grid-cols-3">
-        <StatTile label="People on file">{parties.length}</StatTile>
-        <StatTile label="Tenants" footnote="Holding an active or past tenancy">
-          {tenantCount}
-        </StatTile>
-        <StatTile label="Owners" footnote="Holding a share in a building">
-          {ownerCount}
-        </StatTile>
-      </div>
-
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <div className="relative w-full max-w-sm">
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <div className="relative min-w-[16rem] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search a name, email or employer"
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search by name, email or phone"
             className="pl-9"
+            aria-label="Search people"
           />
         </div>
         <Select value={stage} onValueChange={setStage}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger className="w-[12rem]" aria-label="Filter by stage">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {STAGE_FILTERS.map((f) => (
-              <SelectItem key={f.value} value={f.value}>
-                {f.label}
-              </SelectItem>
-            ))}
+            <SelectItem value="all">Everyone</SelectItem>
+            <SelectItem value="tenant">Tenants</SelectItem>
+            <SelectItem value="owner">Owners</SelectItem>
+            <SelectItem value="applicant">Applicants</SelectItem>
+            <SelectItem value="approved">Approved</SelectItem>
+            <SelectItem value="vendor">Vendors</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
-      {rows.length === 0 ? (
-        <div className="mt-5">
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => void refetch()}
+        skeleton={<TableSkeleton rows={6} />}
+        isEmpty={filtered.length === 0}
+        empty={
           <EmptyState
-            icon={<Users className="h-6 w-6" />}
-            title="Nobody matches that"
-            body="Try a different name, or clear the filter to see everyone on file."
+            icon={<Users className="h-7 w-7" />}
+            title={parties.length === 0 ? "Nobody yet" : "No one matches"}
+            body={
+              parties.length === 0
+                ? "Applicants, tenants, owners and vendors all appear here as one record each."
+                : "Try a different search term or clear the stage filter."
+            }
           />
-        </div>
-      ) : (
-        <div className="mt-5 grid gap-3 md:grid-cols-2">
-          {rows.map(({ party, tenancies: theirTenancies, holdings }) => (
-            <div key={party.id} className="rounded-xl border border-border bg-card p-4 shadow-plate">
-              <div className="flex items-start gap-3">
-                <Avatar className="h-11 w-11">
-                  <AvatarImage src={party.avatarUrl} alt={party.name} />
-                  <AvatarFallback>{party.name.slice(0, 2)}</AvatarFallback>
-                </Avatar>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-display text-sm font-semibold">{party.name}</h3>
-                    <Pill tone={STAGE[party.stage].tone}>{STAGE[party.stage].label}</Pill>
-                    <Pill tone="muted">{party.country === "NG" ? "Nigeria" : "United States"}</Pill>
-                  </div>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{party.employer ?? "Employer not given"}</p>
-                  <div className="mt-2 grid gap-1 text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Mail className="h-3.5 w-3.5" /> {party.email}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Phone className="h-3.5 w-3.5" /> {party.phone}
-                    </span>
-                  </div>
-                </div>
-                {party.monthlyIncome ? (
-                  <div className="text-right">
-                    <div className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                      Monthly income
-                    </div>
-                    <MoneyText value={party.monthlyIncome} className="text-sm" />
-                  </div>
-                ) : null}
-              </div>
+        }
+      >
+        <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-plate">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Contact</TableHead>
+                <TableHead>Stage</TableHead>
+                <TableHead>Employer</TableHead>
+                <TableHead className="text-right">Income</TableHead>
+                <TableHead className="text-right">Holdings</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((party) => {
+                const income = party["monthlyIncome"] as {
+                  amount: string;
+                  currency: "NGN" | "USD";
+                } | null;
+                const stageValue = party["stage"] as string;
+                const avatar = party["avatarUrl"] as string | null;
+                const name = party["name"] as string;
 
-              {theirTenancies.length > 0 ? (
-                <ul className="mt-3 space-y-1 border-t border-border pt-3 text-sm">
-                  {theirTenancies.map((tenancy) => {
-                    const property = properties.find((p) => p.id === tenancy.propertyId);
-                    const unit = units.find((u) => u.id === tenancy.unitId);
-                    return (
-                      <li key={tenancy.id} className="flex items-center justify-between gap-3">
-                        <Link
-                          to="/app/tenancies/$tenancyId"
-                          params={{ tenancyId: tenancy.id }}
-                          className="truncate hover:underline"
-                        >
-                          {property?.name ?? "Property"} · {unit?.label ?? "Unit"}
-                        </Link>
-                        <MoneyText value={tenancy.rent} className="shrink-0 text-sm" />
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-
-              {holdings.length > 0 ? (
-                <ul className="mt-3 space-y-1 border-t border-border pt-3 text-sm">
-                  {holdings.map((holding) => {
-                    const property = properties.find((p) => p.id === holding.propertyId);
-                    return (
-                      <li key={holding.id} className="flex items-center justify-between gap-3">
-                        <Link
-                          to="/app/properties/$propertyId"
-                          params={{ propertyId: holding.propertyId }}
-                          className="truncate hover:underline"
-                        >
-                          {property?.name ?? "Property"}
-                        </Link>
-                        <span className="tabular shrink-0 text-sm text-muted-foreground">
-                          {holding.sharePercent}% share
+                return (
+                  <TableRow key={party["id"] as string}>
+                    <TableCell>
+                      <div className="flex items-center gap-2.5">
+                        <Avatar className="h-8 w-8">
+                          <AvatarImage src={avatar ?? undefined} alt="" />
+                          <AvatarFallback>{name.slice(0, 2)}</AvatarFallback>
+                        </Avatar>
+                        <span className="font-medium">{name}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      <span className="block truncate">{(party["email"] as string) ?? "—"}</span>
+                      <span className="block text-xs">{(party["phone"] as string) ?? ""}</span>
+                    </TableCell>
+                    <TableCell>
+                      <Pill tone={STAGE_TONE[stageValue] ?? "muted"}>{stageValue}</Pill>
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {(party["employer"] as string) ?? "—"}
+                    </TableCell>
+                    <TableCell className="tabular text-right text-sm">
+                      {income ? (
+                        <>
+                          {formatDecimal(income.amount, income.currency)}
+                          <span className="block text-xs text-muted-foreground">per month</span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right text-sm text-muted-foreground">
+                      {(party["tenancyCount"] as number) > 0
+                        ? `${party["tenancyCount"] as number} tenancy`
+                        : null}
+                      {(party["ownershipCount"] as number) > 0 ? (
+                        <span className="block text-xs">
+                          {party["ownershipCount"] as number} owned
                         </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-            </div>
-          ))}
+                      ) : null}
+                      {(party["tenancyCount"] as number) === 0 &&
+                      (party["ownershipCount"] as number) === 0
+                        ? "—"
+                        : null}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </div>
-      )}
+      </QueryState>
     </AppShell>
   );
 }

@@ -1,0 +1,466 @@
+/**
+ * End-to-end smoke test against a RUNNING API and the real Supabase project.
+ *
+ *   npm run smoke                      # against http://localhost:3001
+ *   API_URL=https://… npm run smoke    # against a deployment
+ *
+ * This is deliberately not a unit test. It signs in through GoTrue with the
+ * demo passwords, takes the returned access token, and calls the HTTP API the
+ * browser calls — so it exercises JWKS verification, the auth plugin, RLS, the
+ * permission layer and the response schemas in one pass. `rls.test.ts` proves
+ * the policies; this proves the wiring on top of them.
+ *
+ * The assertions that matter are the ACCESS ones. Adaeze (admin) and Segun
+ * (scoped agent) hit identical URLs and must get different row counts — that
+ * difference is the product's entire security story, and it is the thing most
+ * likely to break silently when an endpoint is added.
+ */
+
+const API = (process.env.API_URL ?? "http://localhost:3001").replace(/\/$/, "");
+const SUPABASE_URL = (process.env.SUPABASE_URL ?? "").replace(/\/$/, "");
+const ANON = process.env.SUPABASE_ANON_KEY ?? "";
+const PASSWORD = process.env.DEMO_PASSWORD ?? "RentrollDemo!2026";
+
+if (!SUPABASE_URL || !ANON) {
+  console.error("SUPABASE_URL and SUPABASE_ANON_KEY must be set (they are in server/.env).");
+  process.exit(2);
+}
+
+const ORG_ASHGROVE = "d0000000-0000-4000-8000-00000000000a";
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+
+function check(name, condition, detail) {
+  if (condition) {
+    passed += 1;
+    console.log(`  ok    ${name}`);
+  } else {
+    failed += 1;
+    failures.push({ name, detail });
+    console.log(`  FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+async function signIn(email) {
+  const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+    method: "POST",
+    headers: { apikey: ANON, "content-type": "application/json" },
+    body: JSON.stringify({ email, password: PASSWORD }),
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    throw new Error(`sign-in failed for ${email}: ${body.error_description ?? body.msg ?? response.status}`);
+  }
+  return body.access_token;
+}
+
+async function get(token, path) {
+  const response = await fetch(`${API}${path}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+  });
+  const body = await response.json().catch(() => null);
+  return { status: response.status, body };
+}
+
+async function post(token, path, payload) {
+  const response = await fetch(`${API}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  const body = await response.json().catch(() => null);
+  return { status: response.status, body };
+}
+
+// --------------------------------------------------------------------------
+
+console.log(`API      ${API}`);
+console.log(`Supabase ${SUPABASE_URL}\n`);
+
+// ---------------------------------------------------------------- health
+
+{
+  const live = await fetch(`${API}/health/live`).then((r) => r.json()).catch(() => null);
+  check("health/live responds ok", live?.status === "ok");
+
+  const ready = await fetch(`${API}/health/ready`).then((r) => r.json()).catch(() => null);
+  check("health/ready reaches the database", ready?.database?.reachable === true);
+}
+
+// ---------------------------------------------------------------- unauthenticated
+
+{
+  const response = await fetch(`${API}/v1/session`);
+  check("an unauthenticated /v1/session is rejected", response.status === 401, `got ${response.status}`);
+}
+
+// ---------------------------------------------------------------- admin
+
+console.log("\nadmin — Adaeze");
+const admin = await signIn("adaeze@ashgroveestates.ng");
+let adminProperties = 0;
+
+{
+  const { status, body } = await get(admin, "/v1/session");
+  check("session returns the user", status === 200 && body?.user?.email === "adaeze@ashgroveestates.ng");
+  check(
+    "session lists both organisations (the switcher is live)",
+    (body?.memberships ?? []).length === 2,
+    `got ${(body?.memberships ?? []).length}`,
+  );
+
+  const properties = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/properties`);
+  adminProperties = (properties.body?.properties ?? []).length;
+  check("admin sees all 4 properties", adminProperties === 4, `got ${adminProperties}`);
+
+  const first = properties.body?.properties?.[0];
+  check("a property carries an annualised rent roll grouped by currency", Array.isArray(first?.rentRoll));
+
+  if (first) {
+    const detail = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/properties/${first.id}`);
+    check("property detail returns 200", detail.status === 200);
+    check("property detail includes a gallery", Array.isArray(detail.body?.gallery));
+    check(
+      "property gallery is populated by the seed",
+      (detail.body?.gallery ?? []).length > 0,
+      `got ${(detail.body?.gallery ?? []).length}`,
+    );
+    check("property detail includes units", Array.isArray(detail.body?.units));
+    check(
+      "units carry their own photos",
+      (detail.body?.units ?? []).some((u) => (u.photos ?? []).length > 0),
+    );
+    check("property detail includes owners", Array.isArray(detail.body?.owners));
+    check(
+      "money crosses the boundary as a string, never a number",
+      detail.body?.units?.[0] === undefined ||
+        typeof detail.body.units[0].marketRent.amount === "string",
+    );
+  }
+
+  const dashboard = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/dashboard`);
+  check("dashboard returns 200", dashboard.status === 200);
+  check("dashboard reports owed grouped by currency", Array.isArray(dashboard.body?.owed));
+  check(
+    "expiring tenancies carry a start date and timeline for the stacked bars",
+    (dashboard.body?.expiringTenancies ?? []).every(
+      (t) => typeof t.startDate === "string" && Array.isArray(t.timeline),
+    ),
+  );
+
+  const tenancies = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/tenancies`);
+  check("tenancies return 200", tenancies.status === 200);
+  check("admin sees tenancies", (tenancies.body?.tenancies ?? []).length > 0);
+
+  // The rent timeline renders in three places and each needs its segments to
+  // arrive with the row rather than costing an extra request.
+  const withTimeline = (tenancies.body?.tenancies ?? []).find((t) => t.timeline?.length > 0);
+  check("a tenancy carries rent-timeline segments", withTimeline !== undefined);
+  if (withTimeline) {
+    const segment = withTimeline.timeline[0];
+    check("a segment spans a real period", Boolean(segment.periodStart && segment.periodEnd));
+    check(
+      "a segment carries a derived status",
+      ["due", "part_paid", "paid", "overdue"].includes(segment.status),
+      `got ${segment.status}`,
+    );
+    check("segment money is a string", typeof segment.amount.amount === "string");
+  }
+
+  const firstTenancy = (tenancies.body?.tenancies ?? [])[0];
+  if (firstTenancy) {
+    const detail = await get(
+      admin,
+      `/v1/organisations/${ORG_ASHGROVE}/tenancies/${firstTenancy.id}`,
+    );
+    check("tenancy detail returns 200", detail.status === 200);
+    check("tenancy detail returns its charges", Array.isArray(detail.body?.charges));
+    check("tenancy detail returns balances per currency", Array.isArray(detail.body?.balances));
+
+    // This was a literal `0` in the SQL, so a tenancy in arrears reported
+    // "nothing outstanding" on its own page while the list showed the truth.
+    const detailOutstanding = Number(detail.body?.tenancy?.outstanding?.amount ?? 0);
+    const listOutstanding = Number(firstTenancy.outstanding.amount);
+    check(
+      "detail and list agree on what is outstanding",
+      detailOutstanding === listOutstanding,
+      `detail=${detailOutstanding} list=${listOutstanding}`,
+    );
+  }
+
+  const charges = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/charges`);
+  check("charges return 200", charges.status === 200);
+
+  const jurisdictions = await get(admin, "/v1/reference/jurisdictions");
+  check("jurisdictions return 200", jurisdictions.status === 200);
+  check(
+    "every jurisdiction carries a rule set or an explicit null",
+    (jurisdictions.body?.jurisdictions ?? []).every((j) => "rule" in j),
+  );
+
+  for (const path of ["applications", "work-orders", "vendors", "parties", "members", "audit"]) {
+    const result = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/${path}`);
+    check(`${path} returns 200`, result.status === 200, `got ${result.status}`);
+  }
+
+  // ---------------------------------------------------------- work orders
+
+  const workOrders = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/work-orders`);
+  const firstWorkOrder = (workOrders.body?.workOrders ?? [])[0];
+  if (firstWorkOrder) {
+    const detail = await get(
+      admin,
+      `/v1/organisations/${ORG_ASHGROVE}/work-orders/${firstWorkOrder.id}`,
+    );
+    check("work order detail returns 200", detail.status === 200);
+    check("work order carries its photographs", Array.isArray(detail.body?.workOrder?.photos));
+    check(
+      "work order carries the jurisdiction that decides entry rules",
+      typeof detail.body?.workOrder?.jurisdictionCode === "string",
+    );
+    check("work order carries its event stream", Array.isArray(detail.body?.events));
+
+    // Closing without evidence is the one transition the API refuses.
+    const noPhotos = await post(
+      admin,
+      `/v1/organisations/${ORG_ASHGROVE}/work-orders/${firstWorkOrder.id}/status`,
+      { status: "closed", note: "done" },
+    );
+    check(
+      "closing a work order without a photograph is refused",
+      noPhotos.status === 422,
+      `got ${noPhotos.status}`,
+    );
+  }
+
+  // ---------------------------------------------------------- storage
+
+  const upload = await post(admin, `/v1/organisations/${ORG_ASHGROVE}/uploads`, {
+    kind: "work-order",
+    contentType: "image/jpeg",
+  });
+  check("an upload can be signed", upload.status === 200, `got ${upload.status}`);
+  check(
+    "the object key is namespaced to the organisation",
+    typeof upload.body?.path === "string" && upload.body.path.startsWith(`${ORG_ASHGROVE}/`),
+    `got ${upload.body?.path}`,
+  );
+
+  const badType = await post(admin, `/v1/organisations/${ORG_ASHGROVE}/uploads`, {
+    kind: "work-order",
+    contentType: "application/x-msdownload",
+  });
+  check(
+    "an executable cannot be uploaded",
+    badType.status === 400,
+    `got ${badType.status}`,
+  );
+
+  // ---------------------------------------------------------- settings
+
+  const templates = await get(
+    admin,
+    `/v1/organisations/${ORG_ASHGROVE}/notification-templates`,
+  );
+  check("notification templates return 200", templates.status === 200);
+  check(
+    "the annual-rent ladder starts at 90 days",
+    (templates.body?.templates ?? []).some((t) => t.alertKey === "rent_due_90"),
+  );
+  check(
+    "WhatsApp templates exist for the Nigerian market",
+    (templates.body?.templates ?? []).some((t) => t.channel === "whatsapp"),
+  );
+  check(
+    "SMS templates exist for the US market",
+    (templates.body?.templates ?? []).some((t) => t.channel === "sms"),
+  );
+
+  const ai = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/ai-settings`);
+  check("AI settings return 200", ai.status === 200);
+  check(
+    "all seven AI features are toggleable",
+    ai.body?.settings !== undefined &&
+      ["draftMessage", "applicationSummary", "maintenanceTriage", "explainClause",
+       "portfolioQuery", "statementNotes", "listingDescription"].every(
+        (key) => typeof ai.body.settings[key] === "boolean",
+      ),
+  );
+
+  const licences = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/licences`);
+  check("licences return 200", licences.status === 200);
+  check(
+    "the LASRERA licence carries an expiry countdown",
+    (licences.body?.licences ?? []).some((l) => typeof l.daysUntilExpiry === "number"),
+  );
+
+  // ---------------------------------------------------------- fx
+
+  const fx = await get(admin, "/v1/reference/fx-rates");
+  check("fx rates return 200", fx.status === 200);
+  check(
+    "a rate carries the date it was quoted",
+    (fx.body?.rates ?? []).every((r) => typeof r.asOf === "string" && typeof r.rate === "string"),
+  );
+
+  const signed = await post(admin, `/v1/organisations/${ORG_ASHGROVE}/media/sign`, {
+    paths: ["https://picsum.photos/seed/x/100/100", "some-other-org/work-order/a.jpg"],
+  });
+  check("signing returns 200", signed.status === 200);
+  check(
+    "an absolute URL passes through unsigned",
+    signed.body?.urls?.["https://picsum.photos/seed/x/100/100"] ===
+      "https://picsum.photos/seed/x/100/100",
+  );
+  check(
+    "a path outside the organisation is dropped, not signed",
+    signed.body?.urls?.["some-other-org/work-order/a.jpg"] === undefined,
+  );
+}
+
+// ---------------------------------------------------------------- scoped agent
+
+console.log("\nscoped agent — Segun (2 of 4 properties)");
+{
+  const agent = await signIn("segun@ashgroveestates.ng");
+
+  const properties = await get(agent, `/v1/organisations/${ORG_ASHGROVE}/properties`);
+  const count = (properties.body?.properties ?? []).length;
+  check("scoped agent sees exactly 2 properties", count === 2, `got ${count}`);
+  check("scope genuinely narrows the list", count < adminProperties);
+  check(
+    "the two are the Lagos ones",
+    (properties.body?.properties ?? []).every((p) => p.jurisdictionCode === "NG-LA"),
+  );
+
+  // The regression that motivated migration 0013: a scoped agent's arrears
+  // included US properties they cannot open.
+  const dashboard = await get(agent, `/v1/organisations/${ORG_ASHGROVE}/dashboard`);
+  const currencies = (dashboard.body?.owed ?? []).map((o) => o.currency);
+  check(
+    "scoped agent's arrears contain no USD (properties outside scope)",
+    !currencies.includes("USD"),
+    `got ${currencies.join(",") || "none"}`,
+  );
+
+  check(
+    "dashboard property count matches the scoped list",
+    dashboard.body?.counts?.properties === count,
+    `counts.properties=${dashboard.body?.counts?.properties} list=${count}`,
+  );
+}
+
+// ---------------------------------------------------------------- tenant
+
+console.log("\ntenant — Chika (external, one tenancy)");
+{
+  const tenant = await signIn("chika.umeh@example.com");
+
+  const session = await get(tenant, "/v1/session");
+  check("tenant session is EXTERNAL", session.body?.user?.userClass === "EXTERNAL");
+
+  const tenancies = await get(tenant, `/v1/organisations/${ORG_ASHGROVE}/tenancies`);
+  const count = (tenancies.body?.tenancies ?? []).length;
+  check("tenant sees exactly their own tenancy", count === 1, `got ${count}`);
+
+  const properties = await get(tenant, `/v1/organisations/${ORG_ASHGROVE}/properties`);
+  const visible = (properties.body?.properties ?? []).length;
+  check("tenant reaches at most the property they live in", visible <= 1, `got ${visible}`);
+
+  // The portal answers "what I owe / pay / receipts / report" in one request.
+  const portal = await get(tenant, `/v1/organisations/${ORG_ASHGROVE}/portal`);
+  check("the tenant portal returns 200", portal.status === 200, `got ${portal.status}`);
+  check("the portal returns their own tenancy", (portal.body?.tenancies ?? []).length === 1);
+  check("the portal returns what they owe", Array.isArray(portal.body?.balances));
+  check("the portal returns their receipts", Array.isArray(portal.body?.payments));
+  check(
+    "the portal carries the AGENT's brand, not ours",
+    typeof portal.body?.organisation?.name === "string",
+  );
+
+  // A tenant holds no workorder.close permission, so reporting must go through
+  // the verified elevated path — and must refuse a tenancy that is not theirs.
+  const foreign = await post(tenant, `/v1/organisations/${ORG_ASHGROVE}/portal/report`, {
+    tenancyId: "00000000-0000-4000-8000-000000000000",
+    title: "Trying someone else's tenancy",
+  });
+  check(
+    "a tenant cannot report against a tenancy that is not theirs",
+    foreign.status === 404,
+    `got ${foreign.status}`,
+  );
+}
+
+// ---------------------------------------------------------------- owner
+
+console.log("\nowner — Tolu (external, US-based, owns in Lagos)");
+{
+  const owner = await signIn("tolu.adebayo@example.com");
+
+  const session = await get(owner, "/v1/session");
+  check("owner session is EXTERNAL", session.body?.user?.userClass === "EXTERNAL");
+  // This is the ORGANISATION's reporting currency, not the person's. Ashgrove
+  // operates in naira, so NGN here is correct. The owner's OWN currency (USD
+  // for Tolu) lives on their party row and is served by the owner endpoint —
+  // the spec's "headline figure follows their reporting currency" applies
+  // there, not here.
+  check(
+    "membership reports the organisation's currency, not the person's",
+    session.body?.memberships?.[0]?.reportingCurrency === "NGN",
+    `got ${session.body?.memberships?.[0]?.reportingCurrency}`,
+  );
+
+  const properties = await get(owner, `/v1/organisations/${ORG_ASHGROVE}/properties`);
+  const count = (properties.body?.properties ?? []).length;
+  check("owner sees only what Ownership links to them", count > 0 && count < 4, `got ${count}`);
+
+  // THE GAP THIS ENDPOINT EXISTS TO CLOSE: the session only ever carried the
+  // organisation's currency (NGN). The owner reads in dollars.
+  const portfolio = await get(owner, `/v1/organisations/${ORG_ASHGROVE}/owner`);
+  check("the owner endpoint returns 200", portfolio.status === 200, `got ${portfolio.status}`);
+  check(
+    "the owner's OWN reporting currency is USD, not the organisation's NGN",
+    portfolio.body?.owner?.reportingCurrency === "USD",
+    `got ${portfolio.body?.owner?.reportingCurrency}`,
+  );
+  check(
+    "an exchange rate is available to convert with",
+    portfolio.body?.fx !== null && typeof portfolio.body?.fx?.rate === "string",
+  );
+  check(
+    "the rate carries the date it was quoted",
+    typeof portfolio.body?.fx?.asOf === "string",
+  );
+  check(
+    "ownership share travels with each property, so co-ownership reads correctly",
+    (portfolio.body?.properties ?? []).every((p) => typeof p.sharePercent === "string"),
+  );
+}
+
+// ---------------------------------------------------------------- cross-org
+
+console.log("\ncross-organisation isolation");
+{
+  const tenant = await signIn("chika.umeh@example.com");
+  const other = await get(tenant, "/v1/organisations/d0000000-0000-4000-8000-00000000000b/properties");
+  check(
+    "a non-member gets 403/404 for another organisation",
+    other.status === 403 || other.status === 404,
+    `got ${other.status}`,
+  );
+}
+
+// --------------------------------------------------------------------------
+
+console.log(`\n${passed} passed, ${failed} failed`);
+if (failed > 0) {
+  console.log("\nfailures:");
+  for (const f of failures) console.log(`  - ${f.name}${f.detail ? ` (${f.detail})` : ""}`);
+  process.exitCode = 1;
+}

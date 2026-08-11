@@ -46,14 +46,57 @@ pg.types.setTypeParser(pg.types.builtins.INT8, (value) => value);
 
 // --------------------------------------------------------------- pool
 
+/**
+ * TLS to Postgres.
+ *
+ * Two things make this trickier than it looks:
+ *
+ *   - pg 8.14+ treats `sslmode=require` in the URL as `verify-full`, and that
+ *     wins over any ssl object passed here. The mode is stripped from the
+ *     string so the explicit configuration below is what actually applies.
+ *
+ *   - Supabase's pooler presents a chain Node's bundled CAs do not verify, so
+ *     strict verification fails with "self-signed certificate in certificate
+ *     chain" unless the project's CA is supplied. Download it from
+ *     Dashboard -> Project Settings -> Database -> SSL Configuration and put
+ *     the PEM in DATABASE_SSL_CA.
+ *
+ * The fallback is deliberately asymmetric: development may proceed unverified
+ * with a warning, production may not. Silently accepting an unverified
+ * certificate in production would leave every query open to interception while
+ * looking encrypted.
+ */
+function sslOptions(): pg.ClientConfig["ssl"] {
+  if (env.DATABASE_SSL_CA) {
+    return { ca: env.DATABASE_SSL_CA, rejectUnauthorized: true };
+  }
+  if (env.isProduction) {
+    // No CA supplied: verify against the system store and fail loudly if the
+    // chain is untrusted, rather than downgrading.
+    return { rejectUnauthorized: true };
+  }
+  return { rejectUnauthorized: false };
+}
+
+if (!env.DATABASE_SSL_CA && !env.isProduction) {
+  console.warn(
+    "[db] TLS certificate verification is DISABLED (development only). " +
+      "Set DATABASE_SSL_CA to the project's CA certificate to verify the chain.",
+  );
+}
+
 export const pool = new pg.Pool({
-  connectionString: env.DATABASE_URL,
+  // See sslOptions: the URL's sslmode would otherwise override the ssl object.
+  connectionString: env.DATABASE_URL.replace(/[?&]sslmode=[^&]*/g, ""),
   max: env.DATABASE_POOL_MAX,
   idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
+  // 10s is too tight for a pooler on another continent. The TCP handshake,
+  // TLS negotiation and Supavisor's own upstream connect are all in this
+  // budget, and a transient blip should not present as a hard failure.
+  connectionTimeoutMillis: 30_000,
   allowExitOnIdle: false,
   application_name: "rentroll-api",
-  ...(env.isProduction ? { ssl: { rejectUnauthorized: true } } : {}),
+  ssl: sslOptions(),
 });
 
 pool.on("error", (error) => {
@@ -233,18 +276,50 @@ export async function readAsUser<T>(
 
 // --------------------------------------------------------------- lifecycle
 
-export async function verifyConnection(): Promise<void> {
-  const client = await pool.connect();
-  try {
-    const { rows } = await client.query<{ ok: boolean }>(
-      "select (current_setting('server_version_num')::int >= 140000) as ok",
-    );
-    if (!rows[0]?.ok) {
-      throw new Error("Postgres 14 or newer is required.");
+/**
+ * Confirms the database is reachable and new enough, with bounded retries.
+ *
+ * Retrying matters on a container host. A single transient failure at boot —
+ * a DNS blip, the pooler restarting, a deploy racing the database coming back —
+ * would otherwise exit the process, and the platform would restart it into the
+ * same blip, producing a crash loop out of a problem that resolves itself in
+ * seconds.
+ *
+ * It is deliberately bounded: a genuinely wrong DATABASE_URL must still fail
+ * fast and loudly rather than retry forever behind a healthy-looking container.
+ */
+export async function verifyConnection(attempts = 5): Promise<void> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const client = await pool.connect();
+      try {
+        const { rows } = await client.query<{ ok: boolean }>(
+          "select (current_setting('server_version_num')::int >= 140000) as ok",
+        );
+        if (!rows[0]?.ok) {
+          // A version mismatch is not transient; retrying cannot help.
+          throw new Error("Postgres 14 or newer is required.");
+        }
+        return;
+      } finally {
+        client.release();
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("Postgres 14")) throw error;
+      lastError = error;
+      if (attempt < attempts) {
+        const backoffMs = Math.min(1000 * 2 ** (attempt - 1), 8000);
+        console.warn(
+          `[db] connection attempt ${attempt}/${attempts} failed, retrying in ${backoffMs}ms`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
     }
-  } finally {
-    client.release();
   }
+
+  throw lastError;
 }
 
 export async function closePool(): Promise<void> {

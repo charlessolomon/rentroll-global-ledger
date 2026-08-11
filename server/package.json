@@ -7,13 +7,17 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch --env-file=.env src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
+    "test": "node --env-file=.env ./node_modules/vitest/vitest.mjs run",
     "test:watch": "vitest",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "verify:migrations": "node --env-file=.env scripts/verify-migrations.mjs ../supabase/migrations",
+    "seed": "node --env-file=.env scripts/seed.mjs ../supabase/seed.sql",
+    "smoke": "node --env-file=.env scripts/smoke.mjs",
+    "job:notifications": "tsx --env-file=.env src/jobs/run.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.0.1",

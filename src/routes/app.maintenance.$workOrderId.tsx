@@ -1,15 +1,44 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { ArrowLeft, CheckCircle2, CircleSlash, Phone, Siren, UserRound, Wrench } from "lucide-react";
+import { useState } from "react";
+import { ArrowLeft, CheckCircle2, Loader2, Phone, Siren, UserRound, Wrench } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
-import { EmptyState, SectionHeading } from "@/components/kit/Layout";
+import { SectionHeading } from "@/components/kit/Layout";
 import { MoneyText } from "@/components/kit/Money";
 import { Pill } from "@/components/kit/Pill";
 import { PhotoGallery } from "@/components/kit/PhotoGallery";
+import { PhotoCapture } from "@/components/kit/PhotoCapture";
+import { QueryState } from "@/components/kit/QueryState";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { getJurisdiction, listParties, listProperties, listUnits, listVendors, listWorkOrders } from "@/data";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  useAssignVendor,
+  useJurisdiction,
+  useSignedMedia,
+  useVendors,
+  useWorkOrder,
+  useWorkOrderStatus,
+} from "@/lib/queries";
 import { formatDate } from "@/lib/portfolio";
-import { useSession } from "@/lib/session-context";
+import { toMoney } from "@/lib/money";
+import { useCan } from "@/lib/session-context";
 import { WO_STATUS, WO_URGENCY } from "./app.maintenance.index";
 
 export const Route = createFileRoute("/app/maintenance/$workOrderId")({
@@ -33,36 +62,39 @@ export const Route = createFileRoute("/app/maintenance/$workOrderId")({
 
 function WorkOrderDetail() {
   const { workOrderId } = Route.useParams();
-  const { session } = useSession();
-  const workOrder = listWorkOrders(session).find((w) => w.id === workOrderId);
+  const canClose = useCan("workorder.close");
 
-  if (!workOrder) {
-    return (
-      <AppShell title="Work order" subtitle="Not available">
-        <EmptyState
-          icon={<CircleSlash className="h-6 w-6" />}
-          title="This work order is not in your scope"
-          body="It may belong to another organisation or a building you cannot see."
-          action={
-            <Button asChild variant="outline">
-              <Link to="/app/maintenance">Back to maintenance</Link>
-            </Button>
-          }
-        />
-      </AppShell>
-    );
-  }
+  const { data, isLoading, error, refetch } = useWorkOrder(workOrderId);
+  const workOrder = data?.workOrder;
+  const events = data?.events ?? [];
 
-  const property = listProperties(session).find((p) => p.id === workOrder.propertyId);
-  const unit = listUnits(session).find((u) => u.id === workOrder.unitId);
-  const vendor = listVendors(session).find((v) => v.id === workOrder.vendorId);
-  const reporter = listParties(session).find((p) => p.id === workOrder.reportedByPartyId);
-  const jurisdiction = property ? getJurisdiction(property.jurisdictionCode) : undefined;
+  const { jurisdiction } = useJurisdiction(workOrder?.jurisdictionCode);
+  const { resolve } = useSignedMedia(workOrder?.photos ?? []);
+
+  const [closing, setClosing] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+
+  const photos = (workOrder?.photos ?? [])
+    .map((path) => resolve(path))
+    .filter((url): url is string => url !== null);
+
+  const urgency = workOrder
+    ? (WO_URGENCY[workOrder.urgency] ?? { label: workOrder.urgency, tone: "muted" as const })
+    : null;
+  const status = workOrder
+    ? (WO_STATUS[workOrder.status] ?? { label: workOrder.status, tone: "muted" as const })
+    : null;
 
   return (
     <AppShell
-      title={workOrder.title}
-      subtitle={`${property?.name ?? "Property"} · ${unit?.label ?? "Whole building"} · ${workOrder.category}`}
+      title={workOrder?.title ?? "Work order"}
+      subtitle={
+        workOrder
+          ? `${workOrder.propertyName} · ${workOrder.unitLabel ?? "Whole building"}${
+              workOrder.category ? ` · ${workOrder.category}` : ""
+            }`
+          : undefined
+      }
       actions={
         <>
           <Button asChild variant="ghost" size="sm">
@@ -70,159 +102,419 @@ function WorkOrderDetail() {
               <ArrowLeft className="mr-1.5 h-4 w-4" /> All work orders
             </Link>
           </Button>
-          <Button size="sm" variant="outline">
-            Assign a vendor
-          </Button>
-          <Button size="sm">
-            <CheckCircle2 className="mr-1.5 h-4 w-4" /> Close the job
-          </Button>
+          {workOrder && canClose && workOrder.status !== "closed" ? (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setAssigning(true)}>
+                {workOrder.vendor ? "Change vendor" : "Assign a vendor"}
+              </Button>
+              <Button size="sm" onClick={() => setClosing(true)}>
+                <CheckCircle2 className="mr-1.5 h-4 w-4" /> Close the job
+              </Button>
+            </>
+          ) : null}
         </>
       }
     >
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="space-y-6">
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <div className="flex flex-wrap items-center gap-2">
-              <Pill tone={WO_URGENCY[workOrder.urgency].tone}>
-                {workOrder.urgency === "emergency" ? <Siren className="h-3 w-3" /> : null}
-                {WO_URGENCY[workOrder.urgency].label}
-              </Pill>
-              <Pill tone={WO_STATUS[workOrder.status].tone}>{WO_STATUS[workOrder.status].label}</Pill>
-              <span className="text-xs text-muted-foreground">
-                Reported{" "}
-                {property ? formatDate(workOrder.reportedOn, property.jurisdictionCode) : workOrder.reportedOn}
-                {reporter ? ` by ${reporter.name}` : ""}
-              </span>
-            </div>
-            <p className="mt-3 text-sm leading-relaxed">{workOrder.description}</p>
-          </div>
-
-          {workOrder.photos.length > 0 ? (
-            <div>
-              <SectionHeading title="Photographs" description="Sent with the report, kept with the job for the record" />
-              <div className="mt-3">
-                <PhotoGallery photos={workOrder.photos} alt={workOrder.title} />
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => void refetch()}
+        skeleton={<Skeleton className="h-96 w-full rounded-xl" />}
+      >
+        {workOrder ? (
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="space-y-6">
+              <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <div className="flex flex-wrap items-center gap-2">
+                  {urgency ? (
+                    <Pill tone={urgency.tone}>
+                      {workOrder.urgency === "emergency" ? <Siren className="h-3 w-3" /> : null}
+                      {urgency.label}
+                    </Pill>
+                  ) : null}
+                  {status ? <Pill tone={status.tone}>{status.label}</Pill> : null}
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {workOrder.reference}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    Reported {formatDate(workOrder.reportedOn, jurisdiction?.dateFormat)}
+                    {workOrder.reportedByName ? ` by ${workOrder.reportedByName}` : ""}
+                  </span>
+                </div>
+                <p className="mt-3 text-sm leading-relaxed">{workOrder.description}</p>
+                {workOrder.closeNote ? (
+                  <p className="mt-3 rounded-md bg-paid-soft px-3 py-2 text-sm text-paid">
+                    <span className="font-medium">Closed:</span> {workOrder.closeNote}
+                  </p>
+                ) : null}
               </div>
-            </div>
-          ) : null}
 
-          <div>
-            <SectionHeading title="Progress" description="Every step is written to the audit trail" />
-            <ul className="mt-3 space-y-2">
-              <Step done title="Reported" detail={reporter ? `${reporter.name} raised the job` : "Raised by the team"} />
-              <Step
-                done={Boolean(vendor)}
-                title="Vendor assigned"
-                detail={vendor ? `${vendor.name}, ${vendor.trade}` : "Nobody assigned yet"}
-              />
-              <Step
-                done={workOrder.status === "in_progress" || workOrder.status === "closed"}
-                title="Work under way"
-                detail="The vendor has been on site"
-              />
-              <Step
-                done={workOrder.status === "closed"}
-                title="Closed and costed"
-                detail={workOrder.cost ? "Cost recorded against the building" : "No cost recorded yet"}
-              />
-            </ul>
-          </div>
-        </div>
-
-        <aside className="space-y-4">
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <h3 className="font-display text-sm font-semibold">Cost</h3>
-            <div className="mt-2 text-2xl">
-              {workOrder.cost ? <MoneyText value={workOrder.cost} /> : <span className="text-muted-foreground">Not costed</span>}
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Recorded in the currency the vendor was paid in, then billed to the owner statement.
-            </p>
-          </div>
-
-          {vendor ? (
-            <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-              <h3 className="font-display text-sm font-semibold">Vendor</h3>
-              <div className="mt-3 flex items-center gap-3">
-                <Avatar className="h-10 w-10">
-                  <AvatarImage src={vendor.avatarUrl} alt={vendor.name} />
-                  <AvatarFallback>{vendor.name.slice(0, 2)}</AvatarFallback>
-                </Avatar>
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{vendor.name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {vendor.trade} · {vendor.jobsCompleted} jobs
+              {photos.length > 0 ? (
+                <div>
+                  <SectionHeading
+                    title="Photographs"
+                    description="Sent with the report and at close-out, kept with the job for the record"
+                  />
+                  <div className="mt-3">
+                    <PhotoGallery photos={photos} alt={workOrder.title} />
                   </div>
                 </div>
-              </div>
-              <div className="mt-3 flex items-center gap-1.5 text-sm text-muted-foreground">
-                <Phone className="h-3.5 w-3.5" /> {vendor.phone}
-              </div>
-              {vendor.rate ? (
-                <div className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
-                  <Wrench className="h-3.5 w-3.5" /> <MoneyText value={vendor.rate} /> call out
-                </div>
               ) : null}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-              <h3 className="font-display text-sm font-semibold">Vendor</h3>
-              <p className="mt-1 text-xs text-muted-foreground">
-                No trade assigned. Pick someone from the vendor list to get this moving.
-              </p>
-              <Button size="sm" variant="outline" className="mt-3 w-full">
-                <UserRound className="mr-1.5 h-4 w-4" /> Choose a vendor
-              </Button>
-            </div>
-          )}
 
-          <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-            <h3 className="font-display text-sm font-semibold">Local rules</h3>
-            <dl className="mt-3 space-y-2.5 text-sm">
-              <Row label="Jurisdiction" value={jurisdiction?.label ?? "Unknown"} />
-              <Row label="Building" value={property?.name ?? "Unknown"} />
-              <Row label="Unit" value={unit?.label ?? "Whole building"} />
-              <Row
-                label="Entry notice"
-                value={
-                  property?.jurisdictionCode.startsWith("US")
-                    ? "Reasonable written notice before entry, except in an emergency"
-                    : "Give the tenant notice before entry, except in an emergency"
-                }
-              />
-            </dl>
-            {workOrder.urgency === "emergency" ? (
-              <p className="mt-3 rounded-md bg-overdue-soft px-3 py-2 text-xs text-overdue">
-                An emergency repair needs attention today. Entry without notice is allowed to stop damage or danger.
-              </p>
-            ) : null}
+              <div>
+                <SectionHeading
+                  title="Progress"
+                  description="Every step is written to the audit trail"
+                />
+                {events.length === 0 ? (
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    Nothing has happened since the job was raised.
+                  </p>
+                ) : (
+                  <ol className="mt-3 space-y-2">
+                    {events.map((event) => (
+                      <li
+                        key={event.id}
+                        className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-plate"
+                      >
+                        <span className="mt-0.5 rounded-full bg-paid-soft p-1.5 text-paid">
+                          <CheckCircle2 className="h-4 w-4" aria-hidden />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-medium">
+                            {WO_STATUS[event.toStatus]?.label ?? event.toStatus}
+                            {event.fromStatus ? (
+                              <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                                from {WO_STATUS[event.fromStatus]?.label ?? event.fromStatus}
+                              </span>
+                            ) : null}
+                          </div>
+                          {event.note ? (
+                            <p className="text-xs text-muted-foreground">{event.note}</p>
+                          ) : null}
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {formatDate(event.occurredAt, jurisdiction?.dateFormat)}
+                            {event.actorName ? ` · ${event.actorName}` : ""}
+                            {event.photos.length > 0
+                              ? ` · ${event.photos.length} photograph${event.photos.length === 1 ? "" : "s"}`
+                              : ""}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </div>
+
+            <aside className="space-y-4">
+              <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <h3 className="font-display text-sm font-semibold">Cost</h3>
+                <div className="mt-2 text-2xl">
+                  {workOrder.cost ? (
+                    <MoneyText value={toMoney(workOrder.cost)} />
+                  ) : (
+                    <span className="text-muted-foreground">Not costed</span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Recorded in the currency the vendor was paid in, then billed to the owner
+                  statement.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <h3 className="font-display text-sm font-semibold">Vendor</h3>
+                {workOrder.vendor ? (
+                  <>
+                    <div className="mt-3 flex items-center gap-3">
+                      <Avatar className="h-10 w-10">
+                        {workOrder.vendor.avatarUrl ? (
+                          <AvatarImage
+                            src={workOrder.vendor.avatarUrl}
+                            alt={workOrder.vendor.name}
+                          />
+                        ) : null}
+                        <AvatarFallback>{workOrder.vendor.name.slice(0, 2)}</AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium">{workOrder.vendor.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {workOrder.vendor.trade}
+                        </div>
+                      </div>
+                    </div>
+                    {workOrder.vendor.phone ? (
+                      <a
+                        href={`tel:${workOrder.vendor.phone}`}
+                        className="focus-ringed mt-3 flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+                      >
+                        <Phone className="h-3.5 w-3.5" /> {workOrder.vendor.phone}
+                      </a>
+                    ) : null}
+                    {workOrder.vendor.rate ? (
+                      <div className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <Wrench className="h-3.5 w-3.5" />
+                        <MoneyText value={toMoney(workOrder.vendor.rate)} />
+                        <span>{workOrder.vendor.rateUnit ?? "call out"}</span>
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      No trade assigned. Pick someone from the vendor list to get this moving.
+                    </p>
+                    {canClose ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="mt-3 w-full"
+                        onClick={() => setAssigning(true)}
+                      >
+                        <UserRound className="mr-1.5 h-4 w-4" /> Choose a vendor
+                      </Button>
+                    ) : null}
+                  </>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                <h3 className="font-display text-sm font-semibold">Local rules</h3>
+                <dl className="mt-3 space-y-2.5 text-sm">
+                  <Row
+                    label="Jurisdiction"
+                    value={jurisdiction?.label ?? workOrder.jurisdictionCode}
+                  />
+                  <Row label="Building" value={workOrder.propertyName} />
+                  <Row label="Unit" value={workOrder.unitLabel ?? "Whole building"} />
+                  <Row
+                    label="Entry notice"
+                    value={
+                      jurisdiction?.country === "US"
+                        ? "Reasonable written notice before entry, except in an emergency"
+                        : "Give the tenant notice before entry, except in an emergency"
+                    }
+                  />
+                </dl>
+                {workOrder.urgency === "emergency" ? (
+                  <p className="mt-3 rounded-md bg-overdue-soft px-3 py-2 text-xs text-overdue">
+                    An emergency repair needs attention today. Entry without notice is allowed to
+                    stop damage or danger.
+                  </p>
+                ) : null}
+              </div>
+            </aside>
           </div>
-        </aside>
-      </div>
+        ) : null}
+      </QueryState>
+
+      {workOrder ? (
+        <>
+          <CloseOutDialog
+            open={closing}
+            onOpenChange={setClosing}
+            workOrderId={workOrder.id}
+            currency={workOrder.cost?.currency ?? jurisdiction?.currency ?? "NGN"}
+          />
+          <AssignVendorDialog
+            open={assigning}
+            onOpenChange={setAssigning}
+            workOrderId={workOrder.id}
+            currentVendorId={workOrder.vendor?.id ?? null}
+          />
+        </>
+      ) : null}
     </AppShell>
   );
 }
 
-function Step({ done, title, detail }: { done: boolean; title: string; detail: string }) {
+/**
+ * Closing a job.
+ *
+ * The photograph requirement is enforced by the server, not merely encouraged
+ * here — the button stays disabled without one so the refusal never has to be
+ * explained after the fact.
+ */
+function CloseOutDialog({
+  open,
+  onOpenChange,
+  workOrderId,
+  currency,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  workOrderId: string;
+  currency: "NGN" | "USD";
+}) {
+  const [note, setNote] = useState("");
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [cost, setCost] = useState("");
+
+  const mutation = useWorkOrderStatus();
+
+  function submit() {
+    mutation.mutate(
+      {
+        workOrderId,
+        status: "closed",
+        photos,
+        // Spread rather than `note: undefined`. Under exactOptionalPropertyTypes
+        // an explicitly-undefined property is not the same as an absent one.
+        ...(note.trim() ? { note: note.trim() } : {}),
+        ...(cost.trim() ? { cost: { amount: cost.trim(), currency } } : {}),
+      },
+      {
+        onSuccess: () => {
+          onOpenChange(false);
+          setNote("");
+          setPhotos([]);
+          setCost("");
+        },
+      },
+    );
+  }
+
   return (
-    <li className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-plate">
-      <span
-        className={
-          done
-            ? "mt-0.5 rounded-full bg-paid-soft p-1.5 text-paid"
-            : "mt-0.5 rounded-full bg-muted p-1.5 text-muted-foreground"
-        }
-      >
-        <CheckCircle2 className="h-4 w-4" />
-      </span>
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{title}</div>
-        <p className="text-xs text-muted-foreground">{detail}</p>
-      </div>
-      <Pill tone={done ? "paid" : "muted"} className="ml-auto shrink-0">
-        {done ? "Done" : "Pending"}
-      </Pill>
-    </li>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Close this job</DialogTitle>
+          <DialogDescription>
+            A photograph of the completed work is required. It is the evidence the job was done, and
+            it protects you if the tenant disputes it later.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>Photographs of the completed work</Label>
+            <PhotoCapture
+              kind="work-order"
+              value={photos}
+              onChange={setPhotos}
+              label="Take a photograph"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="close-note">What was done</Label>
+            <Textarea
+              id="close-note"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="Replaced the pressure valve and tested the pump."
+              rows={3}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="close-cost">Cost ({currency}), if known</Label>
+            <input
+              id="close-cost"
+              inputMode="decimal"
+              value={cost}
+              onChange={(event) => setCost(event.target.value.replace(/[^\d.]/g, ""))}
+              placeholder="0.00"
+              className="tabular flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            />
+          </div>
+
+          {mutation.error ? (
+            <p role="alert" className="text-sm text-overdue">
+              {mutation.error.message}
+            </p>
+          ) : null}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={photos.length === 0 || mutation.isPending}>
+            {mutation.isPending ? (
+              <>
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> Closing…
+              </>
+            ) : (
+              "Close the job"
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AssignVendorDialog({
+  open,
+  onOpenChange,
+  workOrderId,
+  currentVendorId,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  workOrderId: string;
+  currentVendorId: string | null;
+}) {
+  const { data } = useVendors();
+  const vendors = (data?.vendors ?? []) as Array<Record<string, unknown>>;
+  const [vendorId, setVendorId] = useState(currentVendorId ?? "");
+  const mutation = useAssignVendor();
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Assign a vendor</DialogTitle>
+          <DialogDescription>
+            Assigning a trade to an open job moves it to assigned and records the change.
+          </DialogDescription>
+        </DialogHeader>
+
+        <Select value={vendorId} onValueChange={setVendorId}>
+          <SelectTrigger aria-label="Vendor">
+            <SelectValue placeholder="Choose a vendor" />
+          </SelectTrigger>
+          <SelectContent>
+            {vendors.map((vendor) => (
+              <SelectItem key={vendor["id"] as string} value={vendor["id"] as string}>
+                {vendor["name"] as string} — {vendor["trade"] as string}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        {mutation.error ? (
+          <p role="alert" className="text-sm text-overdue">
+            {mutation.error.message}
+          </p>
+        ) : null}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() =>
+              mutation.mutate(
+                { workOrderId, vendorId: vendorId || null },
+                { onSuccess: () => onOpenChange(false) },
+              )
+            }
+            disabled={!vendorId || mutation.isPending}
+          >
+            {mutation.isPending ? (
+              <>
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> Assigning…
+              </>
+            ) : (
+              "Assign"
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

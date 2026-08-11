@@ -18,6 +18,15 @@ import { healthRoutes } from "./modules/health/routes.js";
 import { sessionRoutes } from "./modules/session/routes.js";
 import { organisationRoutes } from "./modules/organisations/routes.js";
 import { referenceRoutes } from "./modules/reference/routes.js";
+import { portfolioRoutes } from "./modules/portfolio/routes.js";
+import { tenancyRoutes, tenancyWriteRoutes } from "./modules/tenancies/routes.js";
+import { moneyRoutes } from "./modules/money/routes.js";
+import { operationsRoutes } from "./modules/operations/routes.js";
+import { mediaRoutes } from "./modules/media/routes.js";
+import { portalRoutes } from "./modules/portal/routes.js";
+import { ownerRoutes } from "./modules/owner/routes.js";
+import { settingsRoutes } from "./modules/settings/routes.js";
+import { complianceRoutes } from "./modules/compliance/routes.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -83,6 +92,30 @@ export async function buildApp(): Promise<FastifyInstance> {
       // Same-origin and server-to-server calls arrive without an Origin.
       if (!origin) return callback(null, true);
       if (env.corsAllowedOrigins.includes(origin)) return callback(null, true);
+
+      // In development, accept ANY loopback port.
+      //
+      // Vite moves to the next free port when its preferred one is taken, so a
+      // hardcoded list silently breaks the moment a stale dev server is still
+      // running: the preflight is refused, falls through to the router, and
+      // returns 404 — which surfaces in the browser as "could not reach the
+      // server" while the API is perfectly healthy.
+      //
+      // Deliberately development only. In production the allowlist is exact,
+      // and a wildcard there is rejected at boot by env.ts.
+      if (!env.isProduction) {
+        try {
+          const { hostname, protocol } = new URL(origin);
+          const isLoopback =
+            hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+          if (isLoopback && (protocol === "http:" || protocol === "https:")) {
+            return callback(null, true);
+          }
+        } catch {
+          // Unparseable Origin header: treat as untrusted.
+        }
+      }
+
       return callback(null, false);
     },
     credentials: true,
@@ -124,6 +157,16 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(sessionRoutes, { prefix: "/v1" });
   await app.register(organisationRoutes, { prefix: "/v1" });
   await app.register(referenceRoutes, { prefix: "/v1" });
+  await app.register(portfolioRoutes, { prefix: "/v1" });
+  await app.register(tenancyRoutes, { prefix: "/v1" });
+  await app.register(tenancyWriteRoutes, { prefix: "/v1" });
+  await app.register(moneyRoutes, { prefix: "/v1" });
+  await app.register(operationsRoutes, { prefix: "/v1" });
+  await app.register(mediaRoutes, { prefix: "/v1" });
+  await app.register(portalRoutes, { prefix: "/v1" });
+  await app.register(ownerRoutes, { prefix: "/v1" });
+  await app.register(settingsRoutes, { prefix: "/v1" });
+  await app.register(complianceRoutes, { prefix: "/v1" });
 
   return app;
 }

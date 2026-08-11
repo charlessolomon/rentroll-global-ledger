@@ -1,0 +1,625 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { readAsUser, withUser } from "../../lib/db.js";
+import { contextFrom } from "../../lib/request-context.js";
+import { loadOrgContext, requirePermission, requireVisibility } from "../../lib/access.js";
+import { notFound, unprocessable } from "../../lib/errors.js";
+
+/**
+ * Applications, maintenance, vendors and the audit log.
+ *
+ * All four rely on RLS for filtering, so a scoped agent, a vendor and an
+ * administrator each get a different result set from the same SQL. In
+ * particular a vendor reaches ONLY work orders assigned to them — not the
+ * property, not the tenancy, and no money at any point.
+ */
+
+const params = z.object({ organisationId: z.string().uuid() });
+
+export async function operationsRoutes(fastify: FastifyInstance): Promise<void> {
+  const app = fastify.withTypeProvider<ZodTypeProvider>();
+
+  // ------------------------------------------------------------- applications
+
+  app.get(
+    "/organisations/:organisationId/applications",
+    {
+      schema: {
+        params,
+        querystring: z.object({ status: z.string().optional() }),
+        response: { 200: z.object({ applications: z.array(z.any()) }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        requireVisibility(context, "application.view");
+
+        const { rows } = await client.query(
+          `
+          select a.id, a.status, a.fee_status,
+                 a.fee_amount::text as fee_amount, a.fee_currency,
+                 a.submitted_on, a.decided_on, a.current_step,
+                 pa.id as party_id, pa.name as applicant_name, pa.email, pa.phone,
+                 pa.avatar_url, pa.employer,
+                 pa.monthly_income_amount::text as income_amount, pa.monthly_income_currency,
+                 p.id as property_id, p.name as property_name, p.jurisdiction_code,
+                 u.label as unit_label,
+                 iv.outcome as identity_outcome, iv.provider as identity_provider,
+                 iv.matched_fields as identity_matched_fields
+          from public.applications a
+          join public.parties pa   on pa.id = a.party_id
+          join public.properties p on p.id = a.property_id
+          left join public.units u on u.id = a.unit_id
+          left join public.identity_verifications iv on iv.application_id = a.id
+          where ($1::text is null or a.status = $1::public.application_status)
+          order by a.submitted_on desc nulls last, a.created_at desc
+          `,
+          [request.query.status ?? null],
+        );
+
+        return { applications: rows.map(toApplication) };
+      });
+    },
+  );
+
+  app.get(
+    "/organisations/:organisationId/applications/:applicationId",
+    {
+      schema: {
+        params: params.extend({ applicationId: z.string().uuid() }),
+        response: { 200: z.object({ application: z.any(), answers: z.any() }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, applicationId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        requireVisibility(context, "application.view");
+
+        const { rows } = await client.query(
+          `
+          select a.id, a.status, a.fee_status, a.answers,
+                 a.fee_amount::text as fee_amount, a.fee_currency,
+                 a.submitted_on, a.decided_on, a.decision_note, a.current_step,
+                 pa.id as party_id, pa.name as applicant_name, pa.email, pa.phone,
+                 pa.avatar_url, pa.employer,
+                 pa.monthly_income_amount::text as income_amount, pa.monthly_income_currency,
+                 p.id as property_id, p.name as property_name, p.jurisdiction_code,
+                 u.label as unit_label,
+                 u.market_rent_amount::text as unit_rent, u.market_rent_currency, u.rent_cycle,
+                 iv.outcome as identity_outcome, iv.provider as identity_provider,
+                 iv.matched_fields as identity_matched_fields,
+                 iv.consent_given, iv.checked_at as identity_checked_at
+          from public.applications a
+          join public.parties pa   on pa.id = a.party_id
+          join public.properties p on p.id = a.property_id
+          left join public.units u on u.id = a.unit_id
+          left join public.identity_verifications iv on iv.application_id = a.id
+          where a.id = $1
+          `,
+          [applicationId],
+        );
+
+        const row = rows[0];
+        if (!row) throw notFound("Application");
+
+        return {
+          application: {
+            ...toApplication(row),
+            decisionNote: row.decision_note,
+            unitRent: row.unit_rent
+              ? { amount: row.unit_rent, currency: row.market_rent_currency }
+              : null,
+            rentCycle: row.rent_cycle,
+            identityConsentGiven: row.consent_given,
+            identityCheckedAt: row.identity_checked_at,
+          },
+          // The NIN is NOT here and there is nowhere for it to be. Only the
+          // outcome, which fields matched, the provider and the consent are
+          // ever stored.
+          answers: row.answers ?? {},
+        };
+      });
+    },
+  );
+
+  app.post(
+    "/organisations/:organisationId/applications/:applicationId/decision",
+    {
+      schema: {
+        params: params.extend({ applicationId: z.string().uuid() }),
+        body: z.object({
+          decision: z.enum(["approved", "declined", "info_requested"]),
+          note: z.string().max(2000).optional(),
+        }),
+        response: { 200: z.object({ id: z.string().uuid(), status: z.string() }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, applicationId } = request.params;
+      const { decision, note } = request.body;
+
+      return withUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        requirePermission(context, "application.review");
+
+        const { rows } = await client.query<{ id: string; status: string; party_id: string }>(
+          `
+          update public.applications
+          set status = $2::public.application_status,
+              decision_note = $3,
+              decided_on = case when $2 in ('approved','declined') then now() else decided_on end,
+              decided_by = case when $2 in ('approved','declined') then $4 else decided_by end
+          where id = $1
+          returning id, status, party_id
+          `,
+          [applicationId, decision, note ?? null, auth.id],
+        );
+
+        const row = rows[0];
+        if (!row) throw notFound("Application");
+
+        // ONE PERSON RECORD THROUGHOUT. Approving advances the existing party's
+        // stage; it never creates a second person to re-key into a tenancy.
+        if (decision === "approved") {
+          await client.query(
+            "update public.parties set stage = 'approved' where id = $1 and stage in ('applicant','prospect')",
+            [row.party_id],
+          );
+        }
+
+        return { id: row.id, status: row.status };
+      });
+    },
+  );
+
+  // ------------------------------------------------------------- maintenance
+
+  app.get(
+    "/organisations/:organisationId/work-orders",
+    {
+      schema: {
+        params,
+        querystring: z.object({ status: z.string().optional() }),
+        response: { 200: z.object({ workOrders: z.array(z.any()) }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        requireVisibility(context, "workorder.view");
+
+        const { rows } = await client.query(
+          `
+          select w.id, w.reference, w.title, w.description, w.category, w.urgency,
+                 w.status, w.reported_on, w.closed_at, w.close_note,
+                 w.cost_amount::text as cost_amount, w.cost_currency,
+                 p.name as property_name, u.label as unit_label,
+                 v.name as vendor_name, v.trade as vendor_trade,
+                 pa.name as reported_by_name
+          from public.work_orders w
+          join public.properties p on p.id = w.property_id
+          left join public.units u   on u.id = w.unit_id
+          left join public.vendors v on v.id = w.vendor_id
+          left join public.parties pa on pa.id = w.reported_by_party_id
+          where ($1::text is null or w.status = $1::public.work_order_status)
+          order by
+            case w.urgency when 'emergency' then 0 when 'high' then 1
+                           when 'normal' then 2 else 3 end,
+            w.reported_on desc
+          `,
+          [request.query.status ?? null],
+        );
+
+        return { workOrders: rows.map(toWorkOrder) };
+      });
+    },
+  );
+
+  app.get(
+    "/organisations/:organisationId/work-orders/:workOrderId",
+    {
+      schema: {
+        params: params.extend({ workOrderId: z.string().uuid() }),
+        response: { 200: z.object({ workOrder: z.any(), events: z.array(z.any()) }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, workOrderId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        requireVisibility(context, "workorder.view");
+
+        const { rows } = await client.query(
+          `
+          select w.id, w.reference, w.title, w.description, w.category, w.urgency,
+                 w.status, w.reported_on, w.closed_at, w.close_note,
+                 w.cost_amount::text as cost_amount, w.cost_currency,
+                 w.property_id, w.unit_id, w.vendor_id,
+                 p.name as property_name, p.jurisdiction_code, u.label as unit_label,
+                 v.name as vendor_name, v.trade as vendor_trade, v.phone as vendor_phone,
+                 v.avatar_url as vendor_avatar_url, v.email as vendor_email,
+                 v.rate_amount::text as vendor_rate_amount, v.rate_currency as vendor_rate_currency,
+                 v.rate_unit as vendor_rate_unit,
+                 pa.name as reported_by_name,
+                 -- Photographs live on the event stream, not on the work order:
+                 -- the report carries some, the close-out carries the evidence,
+                 -- and which step a photo belongs to is part of the record.
+                 coalesce((
+                   select json_agg(photo order by e2.occurred_at)
+                   from public.work_order_events e2,
+                        lateral unnest(e2.photo_storage_paths) as photo
+                   where e2.work_order_id = w.id
+                 ), '[]'::json) as photos
+          from public.work_orders w
+          join public.properties p on p.id = w.property_id
+          left join public.units u   on u.id = w.unit_id
+          left join public.vendors v on v.id = w.vendor_id
+          left join public.parties pa on pa.id = w.reported_by_party_id
+          where w.id = $1
+          `,
+          [workOrderId],
+        );
+
+        const row = rows[0];
+        if (!row) throw notFound("Work order");
+
+        const events = await client.query(
+          `
+          select e.id, e.from_status, e.to_status, e.note, e.photo_storage_paths,
+                 e.occurred_at, us.name as actor_name
+          from public.work_order_events e
+          left join public.users us on us.id = e.actor_user_id
+          where e.work_order_id = $1
+          order by e.occurred_at
+          `,
+          [workOrderId],
+        );
+
+        return {
+          workOrder: {
+            ...toWorkOrder(row),
+            propertyId: row.property_id,
+            unitId: row.unit_id,
+            jurisdictionCode: row.jurisdiction_code,
+            photos: row.photos,
+            vendor: row.vendor_id
+              ? {
+                  id: row.vendor_id,
+                  name: row.vendor_name,
+                  trade: row.vendor_trade,
+                  phone: row.vendor_phone,
+                  email: row.vendor_email,
+                  avatarUrl: row.vendor_avatar_url,
+                  rate: row.vendor_rate_amount
+                    ? { amount: row.vendor_rate_amount, currency: row.vendor_rate_currency }
+                    : null,
+                  rateUnit: row.vendor_rate_unit,
+                }
+              : null,
+          },
+          events: events.rows.map((e) => ({
+            id: e.id,
+            fromStatus: e.from_status,
+            toStatus: e.to_status,
+            note: e.note,
+            photos: e.photo_storage_paths,
+            occurredAt: e.occurred_at,
+            actorName: e.actor_name,
+          })),
+        };
+      });
+    },
+  );
+
+  /**
+   * Advance a work order, and close it out.
+   *
+   * Every transition writes a work_order_event, because the status alone loses
+   * the story: who moved it, when, with what note and what photographs. The
+   * event stream is what the caretaker's phone writes to and what the manager
+   * reads back.
+   *
+   * CLOSING REQUIRES A PHOTOGRAPH. The schema comment on work_orders says the
+   * API enforces it, and nothing did — a job could be closed from a desk with
+   * no evidence anyone attended. A close-out without a photo is the one
+   * transition this refuses.
+   */
+  app.post(
+    "/organisations/:organisationId/work-orders/:workOrderId/status",
+    {
+      schema: {
+        params: params.extend({ workOrderId: z.string().uuid() }),
+        body: z.object({
+          status: z.enum(["open", "assigned", "in_progress", "on_hold", "closed", "cancelled"]),
+          note: z.string().max(2000).optional(),
+          photos: z.array(z.string().max(500)).max(12).optional(),
+          cost: z
+            .object({
+              amount: z.string().regex(/^\d+(\.\d{1,4})?$/, "Money must be a decimal string."),
+              currency: z.enum(["NGN", "USD"]),
+            })
+            .optional(),
+        }),
+        response: { 200: z.object({ id: z.string().uuid(), status: z.string() }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, workOrderId } = request.params;
+      const body = request.body;
+
+      return withUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        requirePermission(context, "workorder.close");
+
+        const current = await client.query<{ status: string }>(
+          "select status from public.work_orders where id = $1",
+          [workOrderId],
+        );
+        const row = current.rows[0];
+        // RLS filtered it, so out of scope and non-existent are one answer.
+        if (!row) throw notFound("Work order");
+
+        const photos = body.photos ?? [];
+
+        if (body.status === "closed" && photos.length === 0) {
+          throw unprocessable(
+            "A work order can only be closed with photographic evidence of the completed work.",
+          );
+        }
+
+        await client.query(
+          `
+          update public.work_orders
+             set status        = $2::public.work_order_status,
+                 closed_at     = case when $2 = 'closed' then now() else null end,
+                 close_note    = case when $2 = 'closed' then $3 else close_note end,
+                 cost_amount   = coalesce($4::numeric, cost_amount),
+                 cost_currency = coalesce($5::public.currency_code, cost_currency)
+           where id = $1
+          `,
+          [
+            workOrderId,
+            body.status,
+            body.note ?? null,
+            body.cost?.amount ?? null,
+            body.cost?.currency ?? null,
+          ],
+        );
+
+        await client.query(
+          `
+          insert into public.work_order_events
+            (organisation_id, work_order_id, from_status, to_status, note,
+             photo_storage_paths, actor_user_id)
+          values ($1, $2, $3::public.work_order_status, $4::public.work_order_status, $5, $6, $7)
+          `,
+          [
+            organisationId,
+            workOrderId,
+            row.status,
+            body.status,
+            body.note ?? null,
+            photos,
+            auth.id,
+          ],
+        );
+
+        return { id: workOrderId, status: body.status };
+      });
+    },
+  );
+
+  /** Assign a trade. Moves an untouched job to 'assigned' in the same step, so
+   *  the caretaker's list reflects reality without a second call. */
+  app.post(
+    "/organisations/:organisationId/work-orders/:workOrderId/assign",
+    {
+      schema: {
+        params: params.extend({ workOrderId: z.string().uuid() }),
+        body: z.object({ vendorId: z.string().uuid().nullable() }),
+        response: { 200: z.object({ id: z.string().uuid(), status: z.string() }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, workOrderId } = request.params;
+      const { vendorId } = request.body;
+
+      return withUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        requirePermission(context, "workorder.close");
+
+        const current = await client.query<{ status: string }>(
+          "select status from public.work_orders where id = $1",
+          [workOrderId],
+        );
+        const row = current.rows[0];
+        if (!row) throw notFound("Work order");
+
+        // A vendor from another organisation is invisible under RLS, so this
+        // lookup is the scope check as well as the existence check.
+        if (vendorId) {
+          const vendor = await client.query("select id from public.vendors where id = $1", [
+            vendorId,
+          ]);
+          if (vendor.rows.length === 0) throw notFound("Vendor");
+        }
+
+        const nextStatus = vendorId && row.status === "open" ? "assigned" : row.status;
+
+        await client.query(
+          `update public.work_orders
+              set vendor_id = $2, status = $3::public.work_order_status
+            where id = $1`,
+          [workOrderId, vendorId, nextStatus],
+        );
+
+        if (nextStatus !== row.status) {
+          await client.query(
+            `
+            insert into public.work_order_events
+              (organisation_id, work_order_id, from_status, to_status, note, actor_user_id)
+            values ($1, $2, $3::public.work_order_status, $4::public.work_order_status, $5, $6)
+            `,
+            [organisationId, workOrderId, row.status, nextStatus, "Vendor assigned", auth.id],
+          );
+        }
+
+        return { id: workOrderId, status: nextStatus };
+      });
+    },
+  );
+
+  app.get(
+    "/organisations/:organisationId/vendors",
+    { schema: { params, response: { 200: z.object({ vendors: z.array(z.any()) }) } } },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        requireVisibility(context, "workorder.view");
+
+        const { rows } = await client.query(
+          `
+          select v.id, v.name, v.trade, v.phone, v.email, v.avatar_url, v.active,
+                 v.rate_amount::text as rate_amount, v.rate_currency, v.rate_unit,
+                 -- Derived, never a counter. A stored jobs_completed would drift
+                 -- the first time a work order was reopened.
+                 (select count(*) from public.work_orders w
+                   where w.vendor_id = v.id and w.status = 'closed')::int as jobs_completed,
+                 (select count(*) from public.work_orders w
+                   where w.vendor_id = v.id and w.status in ('assigned','in_progress'))::int as jobs_open
+          from public.vendors v
+          order by v.active desc, v.name
+          `,
+        );
+
+        return { vendors: rows };
+      });
+    },
+  );
+
+  // ------------------------------------------------------------- audit
+
+  app.get(
+    "/organisations/:organisationId/audit",
+    {
+      schema: {
+        params,
+        querystring: z.object({ limit: z.coerce.number().int().min(1).max(200).default(100) }),
+        response: { 200: z.object({ entries: z.array(z.any()) }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        // audit.view is held by Admin and Finance only. RLS enforces it again.
+        requirePermission(context, "audit.view");
+
+        const { rows } = await client.query(
+          `
+          select a.id::text as id, a.occurred_at, a.action, a.record_type, a.record_id,
+                 a.actor_kind, a.changed_columns, a.request_id,
+                 u.name as actor_name, u.email as actor_email
+          from public.audit_entries a
+          left join public.users u on u.id = a.actor_user_id
+          order by a.occurred_at desc
+          limit $1
+          `,
+          [request.query.limit],
+        );
+
+        return {
+          entries: rows.map((r) => ({
+            id: r.id,
+            occurredAt: r.occurred_at,
+            action: r.action,
+            recordType: r.record_type,
+            recordId: r.record_id,
+            actorKind: r.actor_kind,
+            actorName: r.actor_name ?? "System",
+            actorEmail: r.actor_email,
+            changedColumns: r.changed_columns ?? [],
+            requestId: r.request_id,
+          })),
+        };
+      });
+    },
+  );
+}
+
+function toApplication(row: Record<string, unknown>) {
+  return {
+    id: row["id"] as string,
+    status: row["status"] as string,
+    feeStatus: row["fee_status"] as string,
+    fee: row["fee_amount"]
+      ? { amount: row["fee_amount"] as string, currency: row["fee_currency"] as string }
+      : null,
+    submittedOn: row["submitted_on"] as string | null,
+    decidedOn: row["decided_on"] as string | null,
+    currentStep: row["current_step"] as string | null,
+    partyId: row["party_id"] as string,
+    applicantName: row["applicant_name"] as string,
+    email: row["email"] as string | null,
+    phone: row["phone"] as string | null,
+    avatarUrl: row["avatar_url"] as string | null,
+    employer: row["employer"] as string | null,
+    monthlyIncome: row["income_amount"]
+      ? {
+          amount: row["income_amount"] as string,
+          currency: row["monthly_income_currency"] as string,
+        }
+      : null,
+    propertyId: row["property_id"] as string,
+    propertyName: row["property_name"] as string,
+    jurisdictionCode: row["jurisdiction_code"] as string,
+    unitLabel: row["unit_label"] as string | null,
+    identityOutcome: (row["identity_outcome"] as string | null) ?? null,
+    identityProvider: (row["identity_provider"] as string | null) ?? null,
+    identityMatchedFields: (row["identity_matched_fields"] ?? []) as string[],
+  };
+}
+
+function toWorkOrder(row: Record<string, unknown>) {
+  return {
+    id: row["id"] as string,
+    reference: row["reference"] as string,
+    title: row["title"] as string,
+    description: row["description"] as string,
+    category: row["category"] as string | null,
+    urgency: row["urgency"] as string,
+    status: row["status"] as string,
+    reportedOn: row["reported_on"] as string,
+    closedAt: row["closed_at"] as string | null,
+    closeNote: row["close_note"] as string | null,
+    cost: row["cost_amount"]
+      ? { amount: row["cost_amount"] as string, currency: row["cost_currency"] as string }
+      : null,
+    propertyName: row["property_name"] as string,
+    unitLabel: row["unit_label"] as string | null,
+    vendorName: row["vendor_name"] as string | null,
+    vendorTrade: row["vendor_trade"] as string | null,
+    reportedByName: row["reported_by_name"] as string | null,
+  };
+}

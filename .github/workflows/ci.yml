@@ -1,0 +1,132 @@
+name: CI
+
+# The RLS suite talks to a real Postgres. It is the only way to test policies
+# honestly — a mock cannot tell you that `FOR ALL` silently grants SELECT, which
+# is the bug that made this suite necessary.
+on:
+  push:
+    branches: [main, backend-deploy-config]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend typecheck & build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      # --frozen-lockfile so a dependency added without updating bun.lock fails
+      # here rather than producing a build that differs from everyone else's.
+      - run: bun install --frozen-lockfile
+      - run: bun run tsc --noEmit
+      - run: bun run build
+        env:
+          VITE_SUPABASE_URL: https://placeholder.supabase.co
+          VITE_SUPABASE_ANON_KEY: placeholder-anon-key-for-build-only
+          VITE_API_URL: https://placeholder.invalid
+
+  backend:
+    name: Backend typecheck, migrations & RLS
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      SUPABASE_URL: https://placeholder.supabase.co
+      SUPABASE_ANON_KEY: placeholder-anon-key-for-ci-only-0000
+      SUPABASE_SERVICE_ROLE_KEY: placeholder-service-key-for-ci-0000
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install
+        working-directory: server
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: server
+        run: npm run typecheck
+
+      # Plain Postgres has no auth schema. These are the minimum GoTrue objects
+      # the migrations and policies reference — deliberately the REAL
+      # definitions, so auth.uid() behaves in CI exactly as it does in Supabase.
+      - name: Provision Supabase-compatible auth schema
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          create schema if not exists auth;
+          create schema if not exists extensions;
+          create extension if not exists pgcrypto  with schema extensions;
+          create extension if not exists btree_gist with schema extensions;
+          create extension if not exists citext     with schema extensions;
+
+          create table if not exists auth.users (
+            id uuid primary key,
+            email text,
+            encrypted_password text,
+            email_confirmed_at timestamptz,
+            raw_app_meta_data jsonb,
+            raw_user_meta_data jsonb,
+            created_at timestamptz default now(),
+            updated_at timestamptz default now()
+          );
+
+          create or replace function auth.uid() returns uuid language sql stable as $fn$
+            select coalesce(
+              nullif(current_setting('request.jwt.claim.sub', true), ''),
+              (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')
+            )::uuid
+          $fn$;
+
+          do $$ begin
+            if not exists (select 1 from pg_roles where rolname='authenticated') then
+              create role authenticated nologin;
+            end if;
+            if not exists (select 1 from pg_roles where rolname='anon') then
+              create role anon nologin;
+            end if;
+            if not exists (select 1 from pg_roles where rolname='service_role') then
+              create role service_role nologin bypassrls;
+            end if;
+          end $$;
+          grant usage on schema public, auth, extensions to authenticated, anon, service_role;
+          grant authenticated, anon, service_role to postgres;
+          SQL
+
+      - name: Apply migrations
+        run: |
+          for f in supabase/migrations/*.sql; do
+            echo "applying $f"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f"
+          done
+
+      - name: Seed
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f supabase/seed.sql
+
+      # The important step. If a future migration reopens tenant isolation,
+      # this is what says so.
+      - name: RLS regression suite
+        working-directory: server
+        run: npx vitest run --reporter=basic

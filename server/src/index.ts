@@ -67,7 +67,34 @@ async function main(): Promise<void> {
   await app.listen({ port: env.PORT, host: "0.0.0.0" });
 }
 
-main().catch((error) => {
+main().catch((error: unknown) => {
+  // A stack trace for a port clash tells you nothing you did not already know.
+  // The two startup failures that actually happen in development are a port
+  // still held by a previous run, and an unreachable database — both have a
+  // specific fix worth printing.
+  const code = (error as { code?: string })?.code;
+
+  if (code === "EADDRINUSE") {
+    console.error(
+      `\nPort ${env.PORT} is already in use — most likely an earlier "npm run dev" that did not exit.\n\n` +
+        `  Windows:  netstat -ano | findstr :${env.PORT}\n` +
+        `            taskkill /PID <pid> /F\n` +
+        `  macOS/Linux:  lsof -ti:${env.PORT} | xargs kill -9\n\n` +
+        `Or start on another port:  PORT=3002 npm run dev\n`,
+    );
+    process.exit(1);
+  }
+
+  if (code === "ENOTFOUND" || code === "ECONNREFUSED" || code === "ETIMEDOUT") {
+    console.error(
+      `\nCould not reach the database (${code}).\n\n` +
+        `  - Check DATABASE_URL in server/.env\n` +
+        `  - Use the SESSION pooler on port 5432, not the transaction pooler on 6543\n` +
+        `  - The direct host db.<ref>.supabase.co is IPv6-only; use the pooler host\n`,
+    );
+    process.exit(1);
+  }
+
   console.error("failed to start:", error);
   process.exit(1);
 });

@@ -1,13 +1,11 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
-import { ArrowRight, Building2, Globe2, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowRight, Building2, Globe2, Loader2, MailCheck, ShieldCheck } from "lucide-react";
 import { RentrollWordmark } from "@/components/brand/Brand";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { listUsers, listMembershipsForUser, getOrganisation } from "@/data";
-import { ROLES } from "@/lib/permissions";
 import { useSession } from "@/lib/session-context";
 
 export const Route = createFileRoute("/")({
@@ -22,7 +20,8 @@ export const Route = createFileRoute("/")({
       { property: "og:title", content: "Sign in | Rentroll" },
       {
         property: "og:description",
-        content: "Manage Nigerian and US property in one ledger: rent cycles, fees, compliance and owner statements.",
+        content:
+          "Manage Nigerian and US property in one ledger: rent cycles, fees, compliance and owner statements.",
       },
     ],
   }),
@@ -30,16 +29,66 @@ export const Route = createFileRoute("/")({
 });
 
 function SignIn() {
-  const { session, ready, signIn } = useSession();
+  const {
+    session,
+    ready,
+    error: sessionError,
+    signInWithPassword,
+    signInWithMagicLink,
+  } = useSession();
   const navigate = useNavigate();
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState<"password" | "link" | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [linkSent, setLinkSent] = useState(false);
 
   useEffect(() => {
     if (ready && session) void navigate({ to: "/app" });
   }, [ready, session, navigate]);
 
-  const demo = listUsers()
-    .flatMap((user) => listMembershipsForUser(user.id).slice(0, 1).map((m) => ({ user, membership: m })))
-    .slice(0, 5);
+  // A signed-in person whose account belongs to no organisation lands back
+  // here. Surfacing the reason beats an unexplained redirect loop.
+  const message = formError ?? sessionError;
+
+  async function submitPassword(event: React.FormEvent) {
+    event.preventDefault();
+    setFormError(null);
+    setBusy("password");
+    try {
+      await signInWithPassword(email.trim(), password);
+    } catch (cause) {
+      // Never distinguish "no such account" from "wrong password": that turns
+      // the form into an oracle for which email addresses are registered.
+      setFormError(
+        cause instanceof Error && /invalid/i.test(cause.message)
+          ? "That email and password do not match."
+          : cause instanceof Error
+            ? cause.message
+            : "Could not sign in.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function submitMagicLink() {
+    if (!email.trim()) {
+      setFormError("Enter your work email first.");
+      return;
+    }
+    setFormError(null);
+    setBusy("link");
+    try {
+      await signInWithMagicLink(email.trim());
+      setLinkSent(true);
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : "Could not send the link.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   return (
     <div className="grid min-h-screen lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
@@ -52,59 +101,91 @@ function SignIn() {
             Sign in to your organisation's back office.
           </p>
 
-          <form
-            className="mt-8 space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const first = demo[0];
-              if (first) signIn(first.user.id, first.membership.organisationId);
-            }}
-          >
-            <div className="space-y-1.5">
-              <Label htmlFor="email">Work email</Label>
-              <Input id="email" type="email" placeholder="you@agency.com" autoComplete="email" />
+          {linkSent ? (
+            <div className="mt-8 rounded-lg border border-border bg-elevated p-4">
+              <MailCheck className="h-5 w-5 text-sidebar-primary" />
+              <p className="mt-3 text-sm font-medium">Check your email</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                We sent a sign-in link to {email}. It expires in an hour.
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                className="mt-3 h-9 px-0 text-sm"
+                onClick={() => setLinkSent(false)}
+              >
+                Use a password instead
+              </Button>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" placeholder="••••••••" autoComplete="current-password" />
-            </div>
-            <Button type="submit" className="h-11 w-full">
-              Sign in <ArrowRight className="ml-1 h-4 w-4" />
-            </Button>
-          </form>
+          ) : (
+            <>
+              <form className="mt-8 space-y-4" onSubmit={submitPassword}>
+                <div className="space-y-1.5">
+                  <Label htmlFor="email">Work email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="you@agency.com"
+                    autoComplete="email"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="password">Password</Label>
+                  <Input
+                    id="password"
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="••••••••"
+                    autoComplete="current-password"
+                  />
+                </div>
 
-          <div className="my-8 flex items-center gap-3">
-            <Separator className="flex-1" />
-            <span className="text-[0.7rem] uppercase tracking-[0.14em] text-muted-foreground">
-              Demo accounts
-            </span>
-            <Separator className="flex-1" />
-          </div>
+                {message ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {message}
+                  </p>
+                ) : null}
 
-          <ul className="space-y-2">
-            {demo.map(({ user, membership }) => (
-              <li key={membership.id}>
-                <button
-                  type="button"
-                  onClick={() => signIn(user.id, membership.organisationId)}
-                  className="focus-ringed flex w-full items-center gap-3 rounded-lg border border-border bg-elevated px-3 py-2.5 text-left transition-shadow hover:shadow-plate"
-                >
-                  <img src={user.avatarUrl} alt="" className="h-9 w-9 rounded-full object-cover" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{user.name}</span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {ROLES[membership.roleKey].label} · {getOrganisation(membership.organisationId)?.name}
-                    </span>
-                  </span>
-                  <ArrowRight className="h-4 w-4 text-muted-foreground" />
-                </button>
-              </li>
-            ))}
-          </ul>
+                <Button type="submit" className="h-11 w-full" disabled={busy !== null}>
+                  {busy === "password" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+                  Sign in <ArrowRight className="ml-1 h-4 w-4" />
+                </Button>
+              </form>
+
+              <div className="my-8 flex items-center gap-3">
+                <Separator className="flex-1" />
+                <span className="text-[0.7rem] uppercase tracking-[0.14em] text-muted-foreground">
+                  or
+                </span>
+                <Separator className="flex-1" />
+              </div>
+
+              {/* Email link sign-in matters for tenants and caretakers, who are
+                  often on a shared or low-end device where a remembered
+                  password is the wrong assumption. */}
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 w-full"
+                onClick={() => void submitMagicLink()}
+                disabled={busy !== null}
+              >
+                {busy === "link" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+                Email me a sign-in link
+              </Button>
+            </>
+          )}
         </div>
 
         <div className="space-y-2 text-xs text-muted-foreground">
-          <p>Rentroll is the ledger, never the wallet. Funds settle directly to your own processor.</p>
+          <p>
+            Rentroll is the ledger, never the wallet. Funds settle directly to your own processor.
+          </p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Link to="/terms" className="hover:text-foreground">
               Terms of use
@@ -114,7 +195,6 @@ function SignIn() {
             </Link>
           </div>
         </div>
-
       </section>
 
       <section className="relative hidden overflow-hidden bg-sidebar lg:block">

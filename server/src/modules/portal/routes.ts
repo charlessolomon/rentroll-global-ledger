@@ -1,0 +1,317 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { readAsUser, withElevated } from "../../lib/db.js";
+import { contextFrom } from "../../lib/request-context.js";
+import { loadOrgContext } from "../../lib/access.js";
+import { notFound, forbidden } from "../../lib/errors.js";
+
+/**
+ * THE TENANT PORTAL.
+ *
+ * Four things, in the tenant's own words: what I owe, how to pay, my receipts,
+ * and report a problem. No "charge", no "arrears", no "tenancy" — the copy
+ * lives in the UI, but the shape of these responses is chosen to make that copy
+ * possible without the client doing arithmetic on money.
+ *
+ * A tenant is EXTERNAL and holds `tenancy.view`, `payment.view`,
+ * `document.view` and `workorder.view` — enough to read their own record and
+ * nothing else. Everything below is filtered by RLS, so a tenant who guesses
+ * another tenancy's id gets the same answer as one that does not exist.
+ */
+
+const params = z.object({ organisationId: z.string().uuid() });
+
+export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
+  const app = fastify.withTypeProvider<ZodTypeProvider>();
+
+  /**
+   * Everything the portal shows, in one request.
+   *
+   * Deliberately not four endpoints. This screen is opened on a phone, often on
+   * a poor connection, and four round trips is four chances to show a spinner.
+   */
+  app.get(
+    "/organisations/:organisationId/portal",
+    {
+      schema: {
+        params,
+        response: {
+          200: z.object({
+            tenancies: z.array(z.any()),
+            charges: z.array(z.any()),
+            payments: z.array(z.any()),
+            balances: z.array(z.any()),
+            workOrders: z.array(z.any()),
+            organisation: z.any(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        await loadOrgContext(client, auth.id, organisationId);
+
+        // RLS returns only tenancies this person is the tenant of. No WHERE
+        // clause here does that work — if it did, it could be forgotten.
+        const tenancies = await client.query(
+          `
+          select t.id, t.rent_amount::text as rent_amount, t.rent_currency, t.rent_cycle,
+                 t.start_date, t.end_date, t.status, t.signed_on,
+                 (t.end_date - current_date) as days_remaining,
+                 t.deposit_held_amount::text as deposit_amount, t.deposit_held_currency,
+                 p.name as property_name, p.address_line, p.city, p.jurisdiction_code,
+                 u.label as unit_label,
+                 reg.status as registration_status, reg.reference as registration_reference
+          from public.tenancies t
+          join public.properties p on p.id = t.property_id
+          join public.units u      on u.id = t.unit_id
+          left join public.tenancy_registrations reg on reg.tenancy_id = t.id
+          order by t.end_date desc
+          `,
+        );
+
+        const charges = await client.query(
+          `
+          select cb.id, cb.tenancy_id, cb.label, cb.kind,
+                 cb.amount::text as amount, cb.currency,
+                 cb.outstanding_amount::text as outstanding_amount,
+                 cb.due_date, cb.period_start, cb.period_end,
+                 cb.status, cb.days_late, cb.refundable
+          from public.charge_balances cb
+          order by cb.due_date
+          `,
+        );
+
+        const payments = await client.query(
+          `
+          select p.id, p.tenancy_id, p.amount::text as amount, p.currency,
+                 p.received_on, p.method, p.reference, p.voided_at,
+                 coalesce((
+                   select json_agg(json_build_object(
+                     'chargeId', a.charge_id, 'label', c.label, 'amount', a.amount::text
+                   ) order by c.due_date)
+                   from public.allocations a
+                   join public.charges c on c.id = a.charge_id
+                   where a.payment_id = p.id
+                 ), '[]'::json) as allocations
+          from public.payments p
+          where p.voided_at is null
+          order by p.received_on desc
+          `,
+        );
+
+        const balances = await client.query(
+          `
+          select cb.currency,
+                 sum(cb.amount)::text             as billed,
+                 sum(cb.allocated_amount)::text   as received,
+                 sum(cb.outstanding_amount)::text as outstanding
+          from public.charge_balances cb
+          where cb.status <> 'paid'
+          group by cb.currency
+          `,
+        );
+
+        const workOrders = await client.query(
+          `
+          select w.id, w.reference, w.title, w.status, w.urgency, w.reported_on,
+                 w.category, u.label as unit_label
+          from public.work_orders w
+          left join public.units u on u.id = w.unit_id
+          order by w.reported_on desc
+          limit 20
+          `,
+        );
+
+        // The tenant sees their AGENT's brand on this screen, not ours.
+        const organisation = await client.query(
+          `select id, name, logo_url, brand_color, support_email, support_phone
+           from public.organisations where id = $1`,
+          [organisationId],
+        );
+
+        return {
+          tenancies: tenancies.rows.map((t) => ({
+            id: t.id,
+            rent: { amount: t.rent_amount, currency: t.rent_currency },
+            rentCycle: t.rent_cycle,
+            startDate: t.start_date,
+            endDate: t.end_date,
+            status: t.status,
+            signedOn: t.signed_on,
+            daysRemaining: t.days_remaining,
+            depositHeld: t.deposit_amount
+              ? { amount: t.deposit_amount, currency: t.deposit_held_currency }
+              : null,
+            propertyName: t.property_name,
+            addressLine: t.address_line,
+            city: t.city,
+            jurisdictionCode: t.jurisdiction_code,
+            unitLabel: t.unit_label,
+            registrationStatus: t.registration_status,
+            registrationReference: t.registration_reference,
+          })),
+          charges: charges.rows.map((c) => ({
+            id: c.id,
+            tenancyId: c.tenancy_id,
+            label: c.label,
+            kind: c.kind,
+            amount: { amount: c.amount, currency: c.currency },
+            outstanding: { amount: c.outstanding_amount, currency: c.currency },
+            dueDate: c.due_date,
+            periodStart: c.period_start,
+            periodEnd: c.period_end,
+            status: c.status,
+            daysLate: c.days_late,
+            refundable: c.refundable,
+          })),
+          payments: payments.rows.map((p) => ({
+            id: p.id,
+            tenancyId: p.tenancy_id,
+            amount: { amount: p.amount, currency: p.currency },
+            receivedOn: p.received_on,
+            method: p.method,
+            reference: p.reference,
+            allocations: p.allocations,
+          })),
+          balances: balances.rows,
+          workOrders: workOrders.rows.map((w) => ({
+            id: w.id,
+            reference: w.reference,
+            title: w.title,
+            status: w.status,
+            urgency: w.urgency,
+            reportedOn: w.reported_on,
+            category: w.category,
+            unitLabel: w.unit_label,
+          })),
+          organisation: organisation.rows[0] ?? null,
+        };
+      });
+    },
+  );
+
+  /**
+   * Report a problem.
+   *
+   * A tenant holds `workorder.view` but NOT `workorder.close`, so the RLS
+   * insert policy correctly refuses them — a tenant must not be able to create
+   * a work order against an arbitrary property with arbitrary fields.
+   *
+   * So the tenancy is verified AS THE CALLER first (RLS proves the relationship
+   * exists), and only then is the row inserted with elevated privileges. Every
+   * field that decides WHERE the work order lands — organisation, property,
+   * unit, reporter — is taken from the verified tenancy row, never from the
+   * request body. The body contributes only text and photographs.
+   */
+  app.post(
+    "/organisations/:organisationId/portal/report",
+    {
+      schema: {
+        params,
+        body: z.object({
+          tenancyId: z.string().uuid(),
+          title: z.string().min(3).max(200),
+          description: z.string().max(2000).default(""),
+          category: z.string().max(80).optional(),
+          urgency: z.enum(["low", "normal", "high", "emergency"]).default("normal"),
+          photos: z.array(z.string().max(500)).max(8).default([]),
+        }),
+        response: { 201: z.object({ id: z.string().uuid(), reference: z.string() }) },
+      },
+    },
+    async (request, reply) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId } = request.params;
+      const body = request.body;
+
+      // Step one, as the caller: does this tenancy exist FOR THEM?
+      const tenancy = await readAsUser(contextFrom(request, organisationId), async (client) => {
+        await loadOrgContext(client, auth.id, organisationId);
+
+        const { rows } = await client.query<{
+          id: string;
+          property_id: string;
+          unit_id: string;
+          party_id: string;
+          status: string;
+        }>(
+          `select t.id, t.property_id, t.unit_id, t.party_id, t.status
+             from public.tenancies t where t.id = $1`,
+          [body.tenancyId],
+        );
+        return rows[0] ?? null;
+      });
+
+      if (!tenancy) throw notFound("Tenancy");
+
+      // Reporting a fault on a tenancy that has ended is not a repair request,
+      // it is a dispute, and it does not belong in the maintenance queue.
+      if (tenancy.status === "ended") {
+        throw forbidden("This tenancy has ended. Contact your agent directly.");
+      }
+
+      const created = await withElevated(
+        contextFrom(request, organisationId),
+        async (client) => {
+          // Reference is per organisation and human-quotable on the phone.
+          const { rows: refRows } = await client.query<{ reference: string }>(
+            `select 'WO-' || lpad((count(*) + 1)::text, 5, '0') as reference
+             from public.work_orders where organisation_id = $1`,
+            [organisationId],
+          );
+          const reference = refRows[0]?.reference ?? "WO-00001";
+
+          const { rows } = await client.query<{ id: string; reference: string }>(
+            `
+            insert into public.work_orders
+              (organisation_id, property_id, unit_id, reference, title, description,
+               category, urgency, status, reported_by_party_id)
+            values ($1, $2, $3, $4, $5, $6, $7, $8::public.work_order_urgency, 'open', $9)
+            returning id, reference
+            `,
+            [
+              organisationId,
+              tenancy.property_id,
+              tenancy.unit_id,
+              reference,
+              body.title,
+              body.description,
+              body.category ?? null,
+              body.urgency,
+              tenancy.party_id,
+            ],
+          );
+
+          const row = rows[0];
+          if (!row) throw notFound("Work order");
+
+          // The report's photographs are the first event, so the timeline reads
+          // in order and the manager sees what the tenant saw.
+          await client.query(
+            `
+            insert into public.work_order_events
+              (organisation_id, work_order_id, from_status, to_status, note,
+               photo_storage_paths, actor_user_id)
+            values ($1, $2, null, 'open', $3, $4, $5)
+            `,
+            [organisationId, row.id, "Reported by the tenant", body.photos, auth.id],
+          );
+
+          return row;
+        },
+        "A tenant may report a fault on their own unit but holds no workorder.close " +
+          "permission, so RLS correctly refuses the insert. The tenancy was verified as " +
+          "the caller above, and every field that decides where this row lands is taken " +
+          "from that verified row rather than from the request body.",
+      );
+
+      reply.code(201);
+      return { id: created.id, reference: created.reference };
+    },
+  );
+}

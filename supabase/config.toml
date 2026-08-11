@@ -98,18 +98,24 @@ enabled = true
 policy = "oneshot"
 inspector_port = 8083
 
-# The Claude-backed AI features arrive in stage E as supabase/functions/ai.
-# Declaring a function block before the source directory exists makes
-# `supabase start` warn on every run, so the block lands with the code:
+# The Claude-backed AI features. supabase/functions/ai now exists, so the block
+# declared here no longer warns on `supabase start`.
 #
-#   [functions.ai]
-#   enabled = true
-#   verify_jwt = true
+# Deployed with JWT verification ON. The function independently re-checks
+# membership, the ai.use permission and the organisation's per-feature toggle
+# before it calls the model — the gateway's JWT check proves who the caller is,
+# never what they may do.
 #
-# It will be deployed with JWT verification ON. The function independently
-# re-checks membership, the ai.use permission and the organisation's
-# per-feature toggle before it calls the model — the gateway's JWT check
-# proves who the caller is, never what they may do.
+# ANTHROPIC_API_KEY lives in Supabase's secret store and is read only inside the
+# function, so it never enters the frontend bundle or the API container:
+#
+#   supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
+#
+# Without it the function returns 503 with an explanatory message rather than
+# failing opaquely.
+[functions.ai]
+enabled = true
+verify_jwt = true
 
 [analytics]
 enabled = false

@@ -91,7 +91,9 @@ export async function referenceRoutes(fastify: FastifyInstance): Promise<void> {
     {
       schema: {
         querystring: asOfQuery,
-        response: { 200: z.object({ asOf: z.string(), jurisdictions: z.array(jurisdictionSchema) }) },
+        response: {
+          200: z.object({ asOf: z.string(), jurisdictions: z.array(jurisdictionSchema) }),
+        },
       },
     },
     async (request) => {
@@ -166,7 +168,10 @@ export async function referenceRoutes(fastify: FastifyInstance): Promise<void> {
       schema: {
         params: z.object({ organisationId: z.string().uuid() }),
         querystring: asOfQuery.extend({
-          jurisdiction: z.string().regex(/^[A-Z]{2}-[A-Z]{2,3}$/).optional(),
+          jurisdiction: z
+            .string()
+            .regex(/^[A-Z]{2}-[A-Z]{2,3}$/)
+            .optional(),
         }),
         response: {
           200: z.object({ asOf: z.string(), feeTypes: z.array(feeTypeSchema) }),
@@ -212,6 +217,62 @@ export async function referenceRoutes(fastify: FastifyInstance): Promise<void> {
             capValue: row.cap_value,
             effectiveFrom: row.effective_from,
             isOrganisationOverride: row.organisation_id !== null,
+          })),
+        };
+      });
+    },
+  );
+
+  /**
+   * The latest exchange rate for each currency pair.
+   *
+   * A RATE IS NEVER INVENTED. If no row exists for a pair, it is absent from
+   * this response and the client must show native figures rather than converting
+   * at a guess. The date travels with the rate because a converted figure is
+   * meaningless without knowing when it was quoted.
+   *
+   * These are for DISPLAY only. A statement stores the rate it used on its own
+   * row so it reproduces years later; it never reads from here at render time.
+   */
+  app.get(
+    "/reference/fx-rates",
+    {
+      schema: {
+        response: {
+          200: z.object({
+            rates: z.array(
+              z.object({
+                base: z.enum(["NGN", "USD"]),
+                quote: z.enum(["NGN", "USD"]),
+                rate: z.string(),
+                asOf: z.string(),
+                source: z.string(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      await fastify.requireAuth(request);
+
+      return readAsUser(contextFrom(request), async (client) => {
+        const { rows } = await client.query(
+          `
+          select distinct on (base_currency, quote_currency)
+                 base_currency, quote_currency, rate::text as rate, as_of_date, source
+          from public.fx_rates
+          order by base_currency, quote_currency, as_of_date desc
+          `,
+        );
+
+        return {
+          rates: rows.map((r) => ({
+            base: r.base_currency,
+            quote: r.quote_currency,
+            rate: r.rate,
+            asOf: r.as_of_date,
+            source: r.source,
           })),
         };
       });

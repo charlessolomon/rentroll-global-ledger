@@ -1,25 +1,31 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { ClipboardList, Search } from "lucide-react";
+import { useState } from "react";
+import { FileSignature, Search } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
-import { EmptyState, StatTile } from "@/components/kit/Layout";
-import { CurrencyStack, RentText } from "@/components/kit/Money";
-import { Pill, TenancyStatusPill } from "@/components/kit/Pill";
+import { CurrencyStack } from "@/components/kit/Money";
+import { EmptyState } from "@/components/kit/Layout";
+import { Pill } from "@/components/kit/Pill";
 import { Input } from "@/components/ui/input";
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
 import {
-  getJurisdiction, listCharges, listParties, listProperties, listTenancies, listUnits,
-} from "@/data";
-import { balanceOf } from "@/lib/ledger";
-import { rentRoll } from "@/lib/portfolio";
-import { daysUntil, formatDate } from "@/lib/portfolio";
-import { useSession } from "@/lib/session-context";
-import type { Tenancy } from "@/types";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
+import { RentTimeline } from "@/components/kit/RentTimeline";
+import { useTenancies, type TenancySummary } from "@/lib/queries";
+import { formatDate } from "@/lib/portfolio";
+import { CYCLE_LABEL, formatDecimal } from "@/lib/money";
 
 export const Route = createFileRoute("/app/tenancies/")({
   head: () => ({
@@ -28,181 +34,194 @@ export const Route = createFileRoute("/app/tenancies/")({
       {
         name: "description",
         content:
-          "Every tenancy across Nigeria and the USA with its rent cycle, term dates, balance owing and statutory registration status.",
-      },
-      { property: "og:title", content: "Tenancies | Rentroll" },
-      {
-        property: "og:description",
-        content: "Rent cycles, term dates, balances and registration status for every tenancy.",
+          "Every tenancy with its rent, cycle, balance and remaining term, across annual Nigerian and monthly US agreements.",
       },
     ],
   }),
-  component: TenanciesIndex,
+  component: TenanciesPage,
 });
 
-const STATUS_FILTERS: { value: string; label: string }[] = [
-  { value: "all", label: "All statuses" },
-  { value: "active", label: "Active" },
-  { value: "expiring", label: "Expiring" },
-  { value: "pending_signature", label: "Awaiting signature" },
-  { value: "draft", label: "Draft" },
-  { value: "ended", label: "Ended" },
-];
+/**
+ * Rent is ALWAYS shown as an amount PLUS a cycle. ₦4,500,000 per year and
+ * $1,850 per month are both "the rent"; a column that dropped the cycle would
+ * invite a reader to compare two numbers that are not comparable.
+ */
+function RentCell({ tenancy }: { tenancy: TenancySummary }) {
+  return (
+    <div className="text-right">
+      <div className="tabular font-medium">
+        {formatDecimal(tenancy.rent.amount, tenancy.rent.currency)}
+      </div>
+      <div className="text-xs text-muted-foreground">{CYCLE_LABEL[tenancy.rentCycle]}</div>
+    </div>
+  );
+}
 
-function TenanciesIndex() {
-  const { session } = useSession();
-  const tenancies = listTenancies(session);
-  const properties = listProperties(session);
-  const units = listUnits(session);
-  const parties = listParties(session);
-  const charges = listCharges(session);
-
+function TenanciesPage() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
 
-  const propertyOf = (t: Tenancy) => properties.find((p) => p.id === t.propertyId);
-  const unitLabel = (unitId: string) => units.find((u) => u.id === unitId)?.label ?? "Unit";
-  const partyName = (partyId: string) => parties.find((p) => p.id === partyId)?.name ?? "Unassigned";
+  const { data, isLoading, error, refetch } = useTenancies();
+  const tenancies = data?.tenancies ?? [];
 
-  const rows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return tenancies
-      .filter((t) => (status === "all" ? true : t.status === status))
-      .filter((t) => {
-        if (!needle) return true;
-        const haystack = [
-          partyName(t.partyId),
-          propertyOf(t)?.name ?? "",
-          unitLabel(t.unitId),
-        ]
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(needle);
-      })
-      .sort((a, b) => a.endDate.localeCompare(b.endDate));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tenancies, query, status]);
-
-  const openBalance = balanceOf(charges);
-  const expiringCount = tenancies.filter((t) => {
-    const days = daysUntil(t.endDate);
-    return days >= 0 && days <= 120 && t.status !== "ended";
-  }).length;
+  const filtered = tenancies.filter((tenancy) => {
+    const haystack =
+      `${tenancy.tenantName} ${tenancy.propertyName} ${tenancy.unitLabel}`.toLowerCase();
+    const matchesQuery = query.trim() === "" || haystack.includes(query.trim().toLowerCase());
+    const matchesStatus =
+      status === "all" ||
+      (status === "expiring" ? tenancy.daysRemaining <= 120 : tenancy.status === status);
+    return matchesQuery && matchesStatus;
+  });
 
   return (
     <AppShell
       title="Tenancies"
-      subtitle="Contracted rent, term dates and balances across both countries"
+      subtitle={isLoading ? "Loading…" : `${tenancies.length} in your scope`}
     >
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatTile label="Live tenancies" footnote={`${tenancies.length} on record`}>
-          <span className="tabular font-display font-semibold">
-            {tenancies.filter((t) => t.status === "active" || t.status === "expiring").length}
-          </span>
-        </StatTile>
-        <StatTile label="Rent roll / yr" footnote="Annualised, contracted">
-          <CurrencyStack totals={rentRoll(tenancies)} className="text-2xl" />
-        </StatTile>
-        <StatTile label="Balance owing" footnote={`${expiringCount} ending within 120 days`}>
-          <CurrencyStack totals={openBalance} tone="due" className="text-2xl" />
-        </StatTile>
-      </div>
-
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[240px] flex-1">
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <div className="relative min-w-[16rem] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search tenant, property or unit"
+            placeholder="Search by tenant, property or unit"
             className="pl-9"
             aria-label="Search tenancies"
           />
         </div>
         <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger className="w-[190px]" aria-label="Filter by status">
+          <SelectTrigger className="w-[13rem]" aria-label="Filter by status">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {STATUS_FILTERS.map((filter) => (
-              <SelectItem key={filter.value} value={filter.value}>
-                {filter.label}
-              </SelectItem>
-            ))}
+            <SelectItem value="all">All tenancies</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="expiring">Ending within 120 days</SelectItem>
+            <SelectItem value="pending_signature">Awaiting signature</SelectItem>
+            <SelectItem value="ended">Ended</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
-      <div className="mt-4">
-        {rows.length === 0 ? (
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => void refetch()}
+        skeleton={<TableSkeleton rows={6} />}
+        isEmpty={filtered.length === 0}
+        empty={
           <EmptyState
-            icon={<ClipboardList className="h-7 w-7" />}
-            title="No tenancies match"
-            body="Adjust the search or status filter to see tenancies in your scope."
+            icon={<FileSignature className="h-7 w-7" />}
+            title={tenancies.length === 0 ? "No tenancies yet" : "No tenancies match"}
+            body={
+              tenancies.length === 0
+                ? "Once a unit is let, its tenancy and payment schedule appear here."
+                : "Try a different search term or clear the status filter."
+            }
           />
-        ) : (
-          <div className="overflow-hidden rounded-xl border border-border bg-card">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Tenant</TableHead>
-                  <TableHead>Property and unit</TableHead>
-                  <TableHead>Rent</TableHead>
-                  <TableHead>Term</TableHead>
-                  <TableHead>Balance</TableHead>
-                  <TableHead className="text-right">Status</TableHead>
+        }
+      >
+        <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-plate">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Tenant</TableHead>
+                <TableHead>Property</TableHead>
+                <TableHead className="text-right">Rent</TableHead>
+                <TableHead className="w-[10rem]">Term</TableHead>
+                <TableHead className="text-right">Balance</TableHead>
+                <TableHead>Term ends</TableHead>
+                <TableHead>Registration</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((tenancy) => (
+                <TableRow key={tenancy.id} className="cursor-pointer">
+                  <TableCell>
+                    <Link
+                      to="/app/tenancies/$tenancyId"
+                      params={{ tenancyId: tenancy.id }}
+                      className="focus-ringed block font-medium hover:underline"
+                    >
+                      {tenancy.tenantName}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    {tenancy.propertyName}
+                    <span className="ml-1.5">· {tenancy.unitLabel}</span>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <RentCell tenancy={tenancy} />
+                  </TableCell>
+                  {/* The compact timeline. At this width the date rail and
+                      labels are dropped — they would collide — leaving what the
+                      row is actually asking: how much of the term is paid, and
+                      is any of it late. */}
+                  <TableCell>
+                    <RentTimeline
+                      startDate={tenancy.startDate}
+                      endDate={tenancy.endDate}
+                      segments={tenancy.timeline}
+                      density="compact"
+                      label={`Rent timeline for ${tenancy.tenantName}`}
+                    />
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {Number(tenancy.outstanding.amount) > 0 ? (
+                      <CurrencyStack
+                        totals={[
+                          {
+                            currency: tenancy.outstanding.currency,
+                            amount: Number(tenancy.outstanding.amount),
+                          },
+                        ]}
+                        tone={tenancy.overdueCount > 0 ? "overdue" : "due"}
+                        className="items-end text-sm"
+                      />
+                    ) : (
+                      <span className="text-sm text-muted-foreground">Settled</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <div className="tabular text-sm">{formatDate(tenancy.endDate)}</div>
+                    {/* Under 120 days is when notice periods start to matter in
+                        both markets — 180 days in Lagos, 30–60 in the US. */}
+                    {tenancy.daysRemaining <= 120 ? (
+                      <div
+                        className={
+                          tenancy.daysRemaining <= 60
+                            ? "text-xs font-medium text-overdue"
+                            : "text-xs text-muted-foreground"
+                        }
+                      >
+                        {tenancy.daysRemaining} days left
+                      </div>
+                    ) : null}
+                  </TableCell>
+                  <TableCell>
+                    {tenancy.registrationStatus ? (
+                      <Pill
+                        tone={
+                          tenancy.registrationStatus === "registered"
+                            ? "paid"
+                            : tenancy.registrationStatus === "rejected"
+                              ? "overdue"
+                              : "due"
+                        }
+                      >
+                        {tenancy.registrationStatus.replace(/_/g, " ")}
+                      </Pill>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Not required</span>
+                    )}
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((tenancy) => {
-                  const property = propertyOf(tenancy);
-                  const juris = getJurisdiction(property?.jurisdictionCode ?? "");
-                  const balance = balanceOf(charges.filter((c) => c.tenancyId === tenancy.id));
-                  const days = daysUntil(tenancy.endDate);
-                  return (
-                    <TableRow key={tenancy.id} className="cursor-pointer">
-                      <TableCell className="font-medium">
-                        <Link
-                          to="/app/tenancies/$tenancyId"
-                          params={{ tenancyId: tenancy.id }}
-                          className="focus-ringed rounded-sm hover:underline"
-                        >
-                          {partyName(tenancy.partyId)}
-                        </Link>
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        <div>{property?.name ?? "Property"}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {unitLabel(tenancy.unitId)} · {juris?.label ?? property?.jurisdictionCode}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <RentText rent={tenancy.rent} cycle={tenancy.rentCycle} className="text-sm" />
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        <div className="tabular">{formatDate(tenancy.endDate, juris?.dateFormat)}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {days >= 0 ? `${days} days left` : `ended ${Math.abs(days)} days ago`}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {balance.length === 0 ? (
-                          <Pill tone="paid">Clear</Pill>
-                        ) : (
-                          <CurrencyStack totals={balance} tone="due" className="text-sm" />
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <TenancyStatusPill status={tenancy.status} />
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </div>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </QueryState>
     </AppShell>
   );
 }

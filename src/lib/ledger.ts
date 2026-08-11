@@ -7,7 +7,10 @@ import { daysUntil } from "@/lib/portfolio";
 import { totalsByCurrency, type CurrencyTotal } from "@/lib/portfolio";
 
 export function outstandingOf(charge: Charge): Money {
-  return { amount: Math.max(charge.amount.amount - charge.paidAmount, 0), currency: charge.amount.currency };
+  return {
+    amount: Math.max(charge.amount.amount - charge.paidAmount, 0),
+    currency: charge.amount.currency,
+  };
 }
 
 export function balanceOf(charges: Charge[]): CurrencyTotal[] {

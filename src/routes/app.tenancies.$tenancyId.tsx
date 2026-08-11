@@ -1,426 +1,395 @@
-import { Link, createFileRoute, useParams } from "@tanstack/react-router";
-import {
-  ArrowLeft, ClipboardList, FileCheck2, Landmark, ReceiptText, ShieldCheck, Wallet,
-} from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
+import { CheckCircle2, CircleAlert, FileSignature, Receipt } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
-import { CurrencyStack, MoneyText, RentText } from "@/components/kit/Money";
-import { ChargeStatusPill, Pill, TenancyStatusPill } from "@/components/kit/Pill";
-import { Button } from "@/components/ui/button";
+import { Pill } from "@/components/kit/Pill";
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  getJurisdiction, getParty, getProperty, getTenancy, getUnit, getUser,
-  listAllocations, listChargesForTenancy, listPaymentsForTenancy,
-} from "@/data";
-import { formatMoney } from "@/lib/money";
-import {
-  CHARGE_KIND_LABEL, PAYMENT_METHOD_LABEL, REGISTRATION_STATUS_LABEL,
-  allocationsForPayment, balanceOf, billedTotal, daysLate, outstandingOf, receivedTotal,
-} from "@/lib/ledger";
-import { daysUntil, formatDate } from "@/lib/portfolio";
-import { can } from "@/lib/permissions";
-import { useSession } from "@/lib/session-context";
+import { QueryState, StatSkeleton } from "@/components/kit/QueryState";
+import { RentTimeline } from "@/components/kit/RentTimeline";
+import { useTenancy } from "@/lib/queries";
+import { formatDate } from "@/lib/portfolio";
+import { CYCLE_LABEL, formatDecimal } from "@/lib/money";
+import type { RentCycle } from "@/types";
 
 export const Route = createFileRoute("/app/tenancies/$tenancyId")({
-  head: () => ({
-    meta: [
-      { title: "Tenancy | Rentroll" },
-      {
-        name: "description",
-        content:
-          "One tenancy in full: rent cycle, deposit held, charge schedule, payments received and statutory registration.",
-      },
-      { property: "og:title", content: "Tenancy | Rentroll" },
-      {
-        property: "og:description",
-        content: "Charge schedule, payments received and registration status for a single tenancy.",
-      },
-    ],
-  }),
-  component: TenancyDetail,
+  head: () => ({ meta: [{ title: "Tenancy | Rentroll" }] }),
+  component: TenancyDetailPage,
 });
 
-function TenancyDetail() {
-  const { tenancyId } = useParams({ from: "/app/tenancies/$tenancyId" });
-  const { session } = useSession();
-  const tenancy = getTenancy(session, tenancyId);
+const CHARGE_TONE: Record<string, "paid" | "due" | "overdue"> = {
+  paid: "paid",
+  overdue: "overdue",
+  part_paid: "due",
+  due: "due",
+};
 
-  if (!tenancy) {
-    return (
-      <AppShell title="Tenancy">
-        <EmptyState
-          icon={<ClipboardList className="h-7 w-7" />}
-          title="Not available"
-          body="This tenancy is outside your organisation or your property scope."
-          action={
-            <Button asChild variant="outline" size="sm">
-              <Link to="/app/tenancies">Back to tenancies</Link>
-            </Button>
-          }
-        />
-      </AppShell>
-    );
-  }
+function TenancyDetailPage() {
+  const { tenancyId } = Route.useParams();
+  const { data, isLoading, error, refetch } = useTenancy(tenancyId);
 
-  const property = getProperty(session, tenancy.propertyId);
-  const unit = getUnit(session, tenancy.unitId);
-  const party = getParty(session, tenancy.partyId);
-  const juris = getJurisdiction(property?.jurisdictionCode ?? "");
-  const charges = listChargesForTenancy(session, tenancy.id);
-  const payments = listPaymentsForTenancy(session, tenancy.id);
-  const allocations = listAllocations(session);
-  const balance = balanceOf(charges);
-  const daysLeft = daysUntil(tenancy.endDate);
-  const canRecord = can(session, "payment.record", tenancy);
+  const tenancy = data?.tenancy;
+  const charges = data?.charges ?? [];
+  const payments = data?.payments ?? [];
+  const balances = data?.balances ?? [];
+  const compliance = data?.compliance ?? [];
+
+  // Only rent charges with a real period belong on the bar. Fees and deposits
+  // are points in time, not spans, and would each render as a sliver.
+  const rentSegments = charges
+    .filter((charge) => charge.kind === "rent" && charge.periodStart && charge.periodEnd)
+    .map((charge) => ({
+      id: charge.id,
+      label: charge.label,
+      periodStart: charge.periodStart as string,
+      periodEnd: charge.periodEnd as string,
+      amount: charge.amount,
+      outstanding: charge.outstanding,
+      status: charge.status,
+      daysLate: charge.daysLate,
+    }));
 
   return (
     <AppShell
-      title={party?.name ?? "Tenancy"}
-      subtitle={`${property?.name ?? "Property"} · ${unit?.label ?? "Unit"} · ${juris?.label ?? ""}`}
-      actions={
-        <>
-          <Button asChild variant="ghost" size="sm" className="gap-1.5">
-            <Link to="/app/tenancies">
-              <ArrowLeft className="h-4 w-4" /> All tenancies
-            </Link>
-          </Button>
-          {canRecord ? (
-            <Button size="sm" className="gap-1.5">
-              <Wallet className="h-4 w-4" /> Record payment
-            </Button>
-          ) : null}
-        </>
+      title={(tenancy?.["tenantName"] as string) ?? "Tenancy"}
+      subtitle={
+        tenancy
+          ? `${tenancy["propertyName"] as string} · ${tenancy["unitLabel"] as string}`
+          : undefined
       }
     >
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatTile label="Contracted rent" footnote={`Deposit held ${formatMoney(tenancy.depositHeld)}`}>
-              <RentText rent={tenancy.rent} cycle={tenancy.rentCycle} className="text-xl font-display font-semibold" />
-            </StatTile>
-            <StatTile
-              label="Balance owing"
-              footnote={balance.length === 0 ? "Nothing outstanding" : "Across open charges"}
-            >
-              <CurrencyStack totals={balance} tone="due" className="text-2xl" emptyLabel="Clear" />
-            </StatTile>
-            <StatTile
-              label="Term ends"
-              footnote={
-                daysLeft >= 0
-                  ? `${daysLeft} days left · ${juris?.noticePeriodDays ?? 0} days notice`
-                  : `Ended ${Math.abs(daysLeft)} days ago`
-              }
-            >
-              <span className="tabular font-display text-xl font-semibold">
-                {formatDate(tenancy.endDate, juris?.dateFormat)}
-              </span>
-            </StatTile>
-          </div>
-
-          <Tabs defaultValue="charges">
-            <div className="-mx-1 overflow-x-auto px-1 pb-1">
-<TabsList className="w-max justify-start">
-              <TabsTrigger value="charges">Charge schedule</TabsTrigger>
-              <TabsTrigger value="payments">Payments</TabsTrigger>
-              <TabsTrigger value="terms">Terms</TabsTrigger>
-            </TabsList>
-</div>
-
-            <TabsContent value="charges" className="mt-4">
-              {charges.length === 0 ? (
-                <EmptyState
-                  icon={<ReceiptText className="h-7 w-7" />}
-                  title="No charges raised"
-                  body="Rent, fees and service charges raised on this tenancy appear here."
-                />
-              ) : (
-                <div className="overflow-hidden rounded-xl border border-border bg-card">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Charge</TableHead>
-                        <TableHead>Due</TableHead>
-                        <TableHead className="text-right">Billed</TableHead>
-                        <TableHead className="text-right">Outstanding</TableHead>
-                        <TableHead className="text-right">Status</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {charges.map((charge) => {
-                        const late = daysLate(charge);
-                        return (
-                          <TableRow key={charge.id}>
-                            <TableCell>
-                              <div className="text-sm font-medium">{charge.label}</div>
-                              <div className="text-xs text-muted-foreground">
-                                {CHARGE_KIND_LABEL[charge.kind]}
-                                {charge.refundable ? " · refundable" : ""}
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-sm">
-                              <div className="tabular">
-                                {formatDate(charge.dueDate, juris?.dateFormat)}
-                              </div>
-                              {late > 0 && charge.status !== "paid" ? (
-                                <div className="text-xs text-overdue">{late} days late</div>
-                              ) : null}
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <MoneyText value={charge.amount} className="text-sm" />
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <MoneyText
-                                value={outstandingOf(charge)}
-                                tone={charge.status === "paid" ? "muted" : "due"}
-                                className="text-sm"
-                              />
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <ChargeStatusPill status={charge.status} />
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-              <div className="mt-3 flex flex-wrap gap-6 px-1 text-xs text-muted-foreground">
-                <span>
-                  Billed:{" "}
-                  <CurrencyStack totals={billedTotal(charges)} className="inline-flex text-xs" />
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => void refetch()}
+        skeleton={<StatSkeleton tiles={4} />}
+      >
+        {tenancy ? (
+          <>
+            <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+              <StatTile label="Rent" footnote={CYCLE_LABEL[tenancy["rentCycle"] as RentCycle]}>
+                <span className="tabular font-display font-semibold">
+                  {formatDecimal(
+                    (tenancy["rent"] as { amount: string }).amount,
+                    (tenancy["rent"] as { currency: "NGN" | "USD" }).currency,
+                  )}
                 </span>
-                <span>
-                  Received:{" "}
-                  <CurrencyStack totals={receivedTotal(payments)} className="inline-flex text-xs" />
+              </StatTile>
+
+              <StatTile
+                label="Term ends"
+                footnote={`${tenancy["daysRemaining"] as number} days remaining`}
+              >
+                <span className="tabular font-display font-semibold">
+                  {formatDate(tenancy["endDate"] as string)}
                 </span>
-              </div>
-            </TabsContent>
+              </StatTile>
 
-            <TabsContent value="payments" className="mt-4">
-              {payments.length === 0 ? (
-                <EmptyState
-                  icon={<Wallet className="h-7 w-7" />}
-                  title="No payments recorded"
-                  body="Every payment recorded against this tenancy is listed here with its allocation."
-                />
-              ) : (
-                <div className="overflow-hidden rounded-xl border border-border bg-card">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Received</TableHead>
-                        <TableHead>Method and reference</TableHead>
-                        <TableHead>Applied to</TableHead>
-                        <TableHead className="text-right">Amount</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {payments.map((payment) => {
-                        const applied = allocationsForPayment(allocations, payment.id);
-                        const recorder = getUser(payment.recordedByUserId);
-                        return (
-                          <TableRow key={payment.id}>
-                            <TableCell className="tabular text-sm">
-                              {formatDate(payment.receivedOn, juris?.dateFormat)}
-                            </TableCell>
-                            <TableCell className="text-sm">
-                              <div>{PAYMENT_METHOD_LABEL[payment.method]}</div>
-                              <div className="text-xs text-muted-foreground">
-                                {payment.reference}
-                                {recorder ? ` · recorded by ${recorder.name}` : ""}
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-sm">
-                              {applied.length === 0 ? (
-                                <Pill tone="due">Unapplied</Pill>
-                              ) : (
-                                <div className="space-y-0.5">
-                                  {applied.map((allocation) => (
-                                    <div key={allocation.id} className="text-xs text-muted-foreground">
-                                      {charges.find((c) => c.id === allocation.chargeId)?.label ??
-                                        allocation.chargeId}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <MoneyText
-                                value={payment.amount}
-                                tone={payment.voided ? "muted" : "paid"}
-                                className="text-sm"
-                              />
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </TabsContent>
-
-            <TabsContent value="terms" className="mt-4">
-              <div className="rounded-xl border border-border bg-card p-5">
-                <dl className="grid grid-cols-2 gap-5 text-sm">
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Term</dt>
-                    <dd className="tabular">
-                      {formatDate(tenancy.startDate, juris?.dateFormat)} to{" "}
-                      {formatDate(tenancy.endDate, juris?.dateFormat)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Rent</dt>
-                    <dd>
-                      <RentText rent={tenancy.rent} cycle={tenancy.rentCycle} />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Deposit held</dt>
-                    <dd>
-                      <MoneyText value={tenancy.depositHeld} />
-                      {juris?.depositCapMonths
-                        ? ` · cap ${juris.depositCapMonths} months`
-                        : ""}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Notice period</dt>
-                    <dd className="tabular">{juris?.noticePeriodDays ?? 0} days</dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Status</dt>
-                    <dd>
-                      <TenancyStatusPill status={tenancy.status} />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Jurisdiction</dt>
-                    <dd>{juris?.label ?? property?.jurisdictionCode}</dd>
-                  </div>
-                </dl>
-              </div>
-            </TabsContent>
-          </Tabs>
-        </div>
-
-        <aside className="space-y-6">
-          <section className="rounded-xl border border-border bg-card p-5">
-            <SectionHeading title="Registration" description="Statutory filing for this tenancy" />
-            {juris?.tenancyRegistrationEnabled ? (
-              tenancy.registration ? (
-                <div className="space-y-3 text-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="flex items-center gap-2">
-                      <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-                      {tenancy.registration.body}
-                    </span>
-                    <Pill
-                      tone={
-                        tenancy.registration.status === "registered"
-                          ? "paid"
-                          : tenancy.registration.status === "rejected"
-                            ? "overdue"
-                            : "due"
-                      }
-                    >
-                      {REGISTRATION_STATUS_LABEL[tenancy.registration.status]}
-                    </Pill>
-                  </div>
-                  {tenancy.registration.reference ? (
-                    <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                      <span>Reference</span>
-                      <span className="tabular">{tenancy.registration.reference}</span>
-                    </div>
-                  ) : null}
-                  {tenancy.registration.submittedOn ? (
-                    <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                      <span>Submitted</span>
-                      <span className="tabular">
-                        {formatDate(tenancy.registration.submittedOn, juris.dateFormat)}
-                      </span>
-                    </div>
-                  ) : null}
-                  <Button variant="outline" size="sm" className="w-full gap-1.5">
-                    <FileCheck2 className="h-4 w-4" /> Open registration pack
-                  </Button>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Registration with {juris.label} is required but has not been started.
-                </p>
-              )
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {juris?.label ?? "This jurisdiction"} does not require tenancy registration.
-              </p>
-            )}
-          </section>
-
-          <section className="rounded-xl border border-border bg-card p-5">
-            <SectionHeading title="Local rules" description={juris?.label ?? ""} />
-            <ul className="space-y-2 text-sm">
-              <RuleLine label="Default rent cycle" value={juris?.defaultRentCycle ?? "-"} />
-              <RuleLine label="Notice period" value={`${juris?.noticePeriodDays ?? 0} days`} />
-              <RuleLine
-                label="Deposit cap"
-                value={juris?.depositCapMonths ? `${juris.depositCapMonths} months` : "None"}
-              />
-              <RuleLine
-                label="Advance rent cap"
-                value={juris?.advanceRentCapMonths ? `${juris.advanceRentCapMonths} months` : "None"}
-              />
-              {(juris?.statutoryDeadlines ?? []).map((deadline) => (
-                <RuleLine
-                  key={deadline.key}
-                  label={deadline.label}
-                  value={`${deadline.days} days from ${deadline.from.replace("_", " ")}`}
-                />
+              {/* Balances are per currency and never added across them. A
+                  tenancy is single-currency in practice, but the shape stays
+                  honest so nothing downstream learns the wrong habit. */}
+              {balances.map((balance) => (
+                <StatTile
+                  key={balance.currency}
+                  label="Outstanding"
+                  footnote={`${formatDecimal(balance.received, balance.currency)} received of ${formatDecimal(balance.billed, balance.currency)}`}
+                >
+                  <span className="tabular font-display font-semibold">
+                    {formatDecimal(balance.outstanding, balance.currency)}
+                  </span>
+                </StatTile>
               ))}
-            </ul>
-          </section>
 
-          {party ? (
-            <section className="rounded-xl border border-border bg-card p-5">
-              <SectionHeading title="Tenant" />
-              <div className="flex items-center gap-3">
-                <img
-                  src={party.avatarUrl}
-                  alt={party.name}
-                  loading="lazy"
-                  className="h-10 w-10 rounded-full object-cover"
-                />
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{party.name}</div>
-                  <div className="truncate text-xs text-muted-foreground">{party.email}</div>
-                </div>
-              </div>
-              <div className="mt-3 space-y-1.5 text-xs text-muted-foreground">
-                <div className="flex items-center gap-2">
-                  <Landmark className="h-3.5 w-3.5" />
-                  {party.employer ?? "Employer not recorded"}
-                </div>
-                <div className="tabular">{party.phone}</div>
-              </div>
+              <StatTile
+                label="Deposit held"
+                footnote={
+                  tenancy["depositHeld"] ? "Refundable — a liability, not income" : "None recorded"
+                }
+              >
+                <span className="tabular font-display font-semibold">
+                  {tenancy["depositHeld"]
+                    ? formatDecimal(
+                        (tenancy["depositHeld"] as { amount: string }).amount,
+                        (tenancy["depositHeld"] as { currency: "NGN" | "USD" }).currency,
+                      )
+                    : "—"}
+                </span>
+              </StatTile>
+            </div>
+
+            {/* THE RENT TIMELINE, full width. The same component renders
+                compactly in list rows and stacked on the dashboard; only its
+                density changes. */}
+            <section className="mt-6 rounded-xl border border-border bg-card p-5 shadow-plate">
+              <SectionHeading
+                title="Rent timeline"
+                description="Filled is paid, hollow is outstanding, hatched is overdue. The vertical rule is today."
+              />
+              <RentTimeline
+                startDate={tenancy["startDate"] as string}
+                endDate={tenancy["endDate"] as string}
+                segments={rentSegments}
+                density="full"
+                label={`Rent timeline for ${tenancy["tenantName"] as string}`}
+              />
+              {rentSegments.length === 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  No rent charges carry a period yet, so there is nothing to plot across the term.
+                </p>
+              ) : null}
             </section>
-          ) : null}
-        </aside>
-      </div>
-    </AppShell>
-  );
-}
 
-function RuleLine({ label, value }: { label: string; value: string }) {
-  return (
-    <li className="flex items-start justify-between gap-3 border-b border-border/60 pb-2 last:border-0 last:pb-0">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-right font-medium">{value}</span>
-    </li>
+            <div className="mt-6 grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+              <div className="space-y-5">
+                <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                  <SectionHeading
+                    title="Charges"
+                    description="What is owed. Status is derived, so overdue is always current."
+                  />
+                  {charges.length === 0 ? (
+                    <EmptyState title="No charges" body="Nothing has been raised yet." />
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>What it covers</TableHead>
+                            <TableHead>Due</TableHead>
+                            <TableHead className="text-right">Amount</TableHead>
+                            <TableHead className="text-right">Outstanding</TableHead>
+                            <TableHead>Status</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {charges.map((charge) => {
+                            const amount = charge["amount"] as {
+                              amount: string;
+                              currency: "NGN" | "USD";
+                            };
+                            const outstanding = charge["outstanding"] as {
+                              amount: string;
+                              currency: "NGN" | "USD";
+                            };
+                            const status = charge["status"] as string;
+                            return (
+                              <TableRow key={charge["id"] as string}>
+                                <TableCell className="text-sm">
+                                  {charge["label"] as string}
+                                  {charge["refundable"] ? (
+                                    <span className="ml-2 text-xs text-muted-foreground">
+                                      refundable
+                                    </span>
+                                  ) : null}
+                                </TableCell>
+                                <TableCell className="tabular text-sm">
+                                  {formatDate(charge["dueDate"] as string)}
+                                  {(charge["daysLate"] as number) > 0 ? (
+                                    <span className="block text-xs text-overdue">
+                                      {charge["daysLate"] as number} days late
+                                    </span>
+                                  ) : null}
+                                </TableCell>
+                                <TableCell className="tabular text-right text-sm">
+                                  {formatDecimal(amount.amount, amount.currency)}
+                                </TableCell>
+                                <TableCell className="tabular text-right text-sm font-medium">
+                                  {formatDecimal(outstanding.amount, outstanding.currency)}
+                                </TableCell>
+                                <TableCell>
+                                  <Pill tone={CHARGE_TONE[status] ?? "due"}>
+                                    {status.replace(/_/g, " ")}
+                                  </Pill>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                  <SectionHeading
+                    title="Payments"
+                    description="Money received, and exactly which charges each payment covered"
+                  />
+                  {payments.length === 0 ? (
+                    <EmptyState
+                      icon={<Receipt className="h-6 w-6" />}
+                      title="No payments yet"
+                      body="Record one from the Money screen."
+                    />
+                  ) : (
+                    <ul className="divide-y divide-border">
+                      {payments.map((payment) => {
+                        const amount = payment["amount"] as {
+                          amount: string;
+                          currency: "NGN" | "USD";
+                        };
+                        const allocations = (payment["allocations"] ?? []) as Array<{
+                          chargeId: string;
+                          label: string;
+                          amount: string;
+                        }>;
+                        const voided = payment["voided"] as boolean;
+                        return (
+                          <li key={payment["id"] as string} className="py-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-xs text-muted-foreground">
+                                    {payment["reference"] as string}
+                                  </span>
+                                  {/* A void is an EVENT, not a deletion. The row
+                                      stays visible with its allocations intact. */}
+                                  {voided ? <Pill tone="overdue">Voided</Pill> : null}
+                                </div>
+                                <div className="text-xs text-muted-foreground">
+                                  {formatDate(payment["receivedOn"] as string)} ·{" "}
+                                  {String(payment["method"]).replace(/_/g, " ")}
+                                  {payment["recordedByName"]
+                                    ? ` · recorded by ${payment["recordedByName"] as string}`
+                                    : ""}
+                                </div>
+                              </div>
+                              <div
+                                className={
+                                  voided
+                                    ? "tabular text-right text-sm text-muted-foreground line-through"
+                                    : "tabular text-right text-sm font-medium"
+                                }
+                              >
+                                {formatDecimal(amount.amount, amount.currency)}
+                              </div>
+                            </div>
+
+                            {allocations.length > 0 ? (
+                              <ul className="mt-2 space-y-0.5 pl-3">
+                                {allocations.map((allocation) => (
+                                  <li
+                                    key={allocation.chargeId}
+                                    className="flex justify-between text-xs text-muted-foreground"
+                                  >
+                                    <span className="truncate">→ {allocation.label}</span>
+                                    <span className="tabular ml-3 shrink-0">
+                                      {formatDecimal(allocation.amount, amount.currency)}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="mt-1 pl-3 text-xs text-muted-foreground">
+                                Not yet applied to any charge
+                              </p>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              </div>
+
+              <div className="space-y-5">
+                <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                  <SectionHeading title="Compliance" description="Protection for you, not admin" />
+                  {compliance.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      Nothing required in this jurisdiction.
+                    </p>
+                  ) : (
+                    <ul className="space-y-3">
+                      {compliance.map((task) => {
+                        const overdue = task["overdue"] as boolean;
+                        const done = task["status"] === "done" || task["status"] === "waived";
+                        return (
+                          <li key={task["id"] as string} className="flex items-start gap-2.5">
+                            {done ? (
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-paid" />
+                            ) : (
+                              <CircleAlert
+                                className={
+                                  overdue
+                                    ? "mt-0.5 h-4 w-4 shrink-0 text-overdue"
+                                    : "mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+                                }
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm">{task["label"] as string}</div>
+                              {task["dueDate"] ? (
+                                <div
+                                  className={
+                                    overdue
+                                      ? "text-xs font-medium text-overdue"
+                                      : "text-xs text-muted-foreground"
+                                  }
+                                >
+                                  {overdue ? "Overdue — " : "Due "}
+                                  {formatDate(task["dueDate"] as string)}
+                                </div>
+                              ) : null}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                  <SectionHeading title="Registration" />
+                  {tenancy["registrationStatus"] ? (
+                    <div className="space-y-2">
+                      <Pill
+                        tone={
+                          tenancy["registrationStatus"] === "registered"
+                            ? "paid"
+                            : tenancy["registrationStatus"] === "rejected"
+                              ? "overdue"
+                              : "due"
+                        }
+                      >
+                        {String(tenancy["registrationStatus"]).replace(/_/g, " ")}
+                      </Pill>
+                      {tenancy["registrationReference"] ? (
+                        <p className="font-mono text-xs text-muted-foreground">
+                          {tenancy["registrationReference"] as string}
+                        </p>
+                      ) : null}
+                      <p className="text-xs text-muted-foreground">
+                        The tenant carries the legal duty to register, so this status also appears
+                        on their portal.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      Not required in this jurisdiction.
+                    </p>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
+                  <SectionHeading title="Agreement" />
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <FileSignature className="h-4 w-4" aria-hidden />
+                    {tenancy["signedOn"]
+                      ? `Signed ${formatDate(tenancy["signedOn"] as string)}`
+                      : "Not yet signed"}
+                  </div>
+                </section>
+              </div>
+            </div>
+          </>
+        ) : null}
+      </QueryState>
+    </AppShell>
   );
 }

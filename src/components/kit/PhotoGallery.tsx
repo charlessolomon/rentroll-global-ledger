@@ -17,12 +17,7 @@ export function PhotoGallery({
   return (
     <div className={cn("space-y-2", className)}>
       <div className="overflow-hidden rounded-xl border border-border bg-muted">
-        <img
-          src={current}
-          alt={alt}
-          loading="lazy"
-          className="aspect-[16/9] w-full object-cover"
-        />
+        <img src={current} alt={alt} loading="lazy" className="aspect-[16/9] w-full object-cover" />
       </div>
       {photos.length > 1 ? (
         <div className="flex gap-2 overflow-x-auto pb-1">
@@ -34,7 +29,9 @@ export function PhotoGallery({
               aria-label={`${alt} photo ${index + 1}`}
               className={cn(
                 "focus-ringed h-14 w-20 shrink-0 overflow-hidden rounded-md border-2 transition-colors",
-                index === active ? "border-ring" : "border-transparent opacity-70 hover:opacity-100",
+                index === active
+                  ? "border-ring"
+                  : "border-transparent opacity-70 hover:opacity-100",
               )}
             >
               <img src={photo} alt="" loading="lazy" className="h-full w-full object-cover" />

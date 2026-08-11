@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { readAsUser, withUser } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
-import { loadOrgContext, requirePermission, requireVisibility, isInternal } from "../../lib/access.js";
+import {
+  loadOrgContext,
+  requirePermission,
+  requireVisibility,
+  isInternal,
+} from "../../lib/access.js";
 import { notFound } from "../../lib/errors.js";
 
 /**
@@ -149,7 +154,13 @@ export async function organisationRoutes(fastify: FastifyInstance): Promise<void
 
   app.patch(
     "/organisations/:organisationId",
-    { schema: { params: orgIdParams, body: patchBody, response: { 200: z.object({ id: z.string().uuid() }) } } },
+    {
+      schema: {
+        params: orgIdParams,
+        body: patchBody,
+        response: { 200: z.object({ id: z.string().uuid() }) },
+      },
+    },
     async (request) => {
       const auth = await fastify.requireAuth(request);
       const { organisationId } = request.params;
@@ -204,7 +215,12 @@ export async function organisationRoutes(fastify: FastifyInstance): Promise<void
 
   app.get(
     "/organisations/:organisationId/members",
-    { schema: { params: orgIdParams, response: { 200: z.object({ members: z.array(memberSchema) }) } } },
+    {
+      schema: {
+        params: orgIdParams,
+        response: { 200: z.object({ members: z.array(memberSchema) }) },
+      },
+    },
     async (request) => {
       const auth = await fastify.requireAuth(request);
       const { organisationId } = request.params;

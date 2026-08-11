@@ -25,7 +25,13 @@ export function MoneyText({
   const shown = view(value);
   return (
     <span
-      className={cn("tabular", toneClass, converted(value) && "underline decoration-dotted decoration-muted-foreground underline-offset-4", className)}
+      className={cn(
+        "tabular",
+        toneClass,
+        converted(value) &&
+          "underline decoration-dotted decoration-muted-foreground underline-offset-4",
+        className,
+      )}
       title={converted(value) ? `Billed as ${formatMoney(value)}` : undefined}
     >
       {formatMoney(shown)}
@@ -63,7 +69,9 @@ export function CurrencyStack({
   emptyLabel?: string;
 }) {
   const { display, view } = useDisplayCurrency();
-  const toneClass = { default: "", paid: "text-paid", due: "text-due", overdue: "text-overdue" }[tone];
+  const toneClass = { default: "", paid: "text-paid", due: "text-due", overdue: "text-overdue" }[
+    tone
+  ];
   if (totals.length === 0) {
     return <span className={cn("tabular text-muted-foreground", className)}>{emptyLabel}</span>;
   }

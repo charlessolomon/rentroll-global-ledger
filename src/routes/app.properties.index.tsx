@@ -8,12 +8,15 @@ import { Pill } from "@/components/kit/Pill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
-import { getJurisdiction, listProperties, listTenancies, listUnits } from "@/data";
-import { can } from "@/lib/permissions";
-import { propertySummary } from "@/lib/portfolio";
-import { useSession } from "@/lib/session-context";
+import { CardGridSkeleton, QueryState } from "@/components/kit/QueryState";
+import { useJurisdictions, useProperties } from "@/lib/queries";
+import { useCan } from "@/lib/session-context";
 
 export const Route = createFileRoute("/app/properties/")({
   head: () => ({
@@ -35,13 +38,25 @@ export const Route = createFileRoute("/app/properties/")({
 });
 
 function PropertiesPage() {
-  const { session } = useSession();
   const [query, setQuery] = useState("");
   const [jurisdiction, setJurisdiction] = useState("all");
 
-  const properties = listProperties(session);
-  const units = listUnits(session);
-  const tenancies = listTenancies(session);
+  const canCreate = useCan("property.create");
+  const { data, isLoading, error, refetch } = useProperties();
+  const { data: reference } = useJurisdictions();
+
+  // No client-side organisation or scope filtering. RLS already returned only
+  // the rows this person may see, so what arrives IS their scope — the search
+  // and jurisdiction controls below are presentation, not access control.
+  const properties = data?.properties ?? [];
+
+  const jurisdictionLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const j of reference?.jurisdictions ?? []) {
+      map.set(j["code"] as string, j["label"] as string);
+    }
+    return map;
+  }, [reference]);
 
   const jurisdictionCodes = useMemo(
     () => [...new Set(properties.map((p) => p.jurisdictionCode))],
@@ -62,9 +77,9 @@ function PropertiesPage() {
   return (
     <AppShell
       title="Properties"
-      subtitle={`${properties.length} in your scope`}
+      subtitle={isLoading ? "Loading…" : `${properties.length} in your scope`}
       actions={
-        can(session, "property.create") ? (
+        canCreate ? (
           <Button size="sm" className="gap-1.5">
             <Plus className="h-4 w-4" /> Add property
           </Button>
@@ -90,28 +105,35 @@ function PropertiesPage() {
             <SelectItem value="all">All jurisdictions</SelectItem>
             {jurisdictionCodes.map((code) => (
               <SelectItem key={code} value={code}>
-                {getJurisdiction(code)?.label ?? code}
+                {jurisdictionLabels.get(code) ?? code}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
 
-      {filtered.length === 0 ? (
-        <EmptyState
-          icon={<Building2 className="h-7 w-7" />}
-          title="No properties match"
-          body={
-            properties.length === 0
-              ? "Your access is scoped to specific properties, and none are assigned to you yet."
-              : "Try a different search term or clear the jurisdiction filter."
-          }
-        />
-      ) : (
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => void refetch()}
+        skeleton={<CardGridSkeleton cards={6} />}
+        isEmpty={filtered.length === 0}
+        empty={
+          <EmptyState
+            icon={<Building2 className="h-7 w-7" />}
+            title={properties.length === 0 ? "No properties yet" : "No properties match"}
+            body={
+              properties.length === 0
+                ? "Your access is scoped to specific properties, and none are assigned to you yet."
+                : "Try a different search term or clear the jurisdiction filter."
+            }
+          />
+        }
+      >
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filtered.map((property) => {
-            const summary = propertySummary(property, units, tenancies);
-            const juris = getJurisdiction(property.jurisdictionCode);
+            const occupancyRate =
+              property.unitCount === 0 ? 0 : property.occupiedCount / property.unitCount;
             return (
               <Link
                 key={property.id}
@@ -120,14 +142,26 @@ function PropertiesPage() {
                 className="focus-ringed group overflow-hidden rounded-xl border border-border bg-card shadow-plate transition-shadow hover:shadow-lift"
               >
                 <div className="relative">
-                  <img
-                    src={property.coverPhotoUrl}
-                    alt={`${property.name}, ${property.city}`}
-                    loading="lazy"
-                    className="aspect-[16/9] w-full object-cover"
-                  />
+                  {/* A property without a cover photo is a normal early state,
+                      not a broken image. Photography is the content here, so
+                      the placeholder still occupies the same frame. */}
+                  {property.coverPhotoUrl ? (
+                    <img
+                      src={property.coverPhotoUrl}
+                      alt={`${property.name}, ${property.city}`}
+                      loading="lazy"
+                      className="aspect-[16/9] w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex aspect-[16/9] w-full items-center justify-center bg-muted">
+                      <Building2 className="h-8 w-8 text-muted-foreground" aria-hidden />
+                    </div>
+                  )}
                   <div className="absolute left-3 top-3">
-                    <Pill tone="info">{juris?.label ?? property.jurisdictionCode}</Pill>
+                    <Pill tone="info">
+                      {jurisdictionLabels.get(property.jurisdictionCode) ??
+                        property.jurisdictionCode}
+                    </Pill>
                   </div>
                 </div>
                 <div className="space-y-3 p-4">
@@ -147,9 +181,9 @@ function PropertiesPage() {
                         Occupancy
                       </div>
                       <div className="tabular mt-1 font-display text-lg font-semibold">
-                        {summary.occupancy.occupied}/{summary.occupancy.total}
+                        {property.occupiedCount}/{property.unitCount}
                         <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                          {Math.round(summary.occupancy.rate * 100)}%
+                          {Math.round(occupancyRate * 100)}%
                         </span>
                       </div>
                     </div>
@@ -157,7 +191,13 @@ function PropertiesPage() {
                       <div className="text-[0.66rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                         Rent roll / yr
                       </div>
-                      <CurrencyStack totals={summary.rentRoll} className="mt-1 items-end text-lg" />
+                      <CurrencyStack
+                        totals={property.rentRoll.map((r) => ({
+                          currency: r.currency,
+                          amount: Number(r.amount),
+                        }))}
+                        className="mt-1 items-end text-lg"
+                      />
                     </div>
                   </div>
                 </div>
@@ -165,7 +205,7 @@ function PropertiesPage() {
             );
           })}
         </div>
-      )}
+      </QueryState>
     </AppShell>
   );
 }

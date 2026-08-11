@@ -18,9 +18,7 @@ export function RentrollWordmark({ className }: { className?: string }) {
   return (
     <span className={cn("flex items-center gap-2", className)}>
       <RentrollMark />
-      <span className="font-display text-[1.05rem] font-semibold tracking-tight">
-        Rentroll
-      </span>
+      <span className="font-display text-[1.05rem] font-semibold tracking-tight">Rentroll</span>
     </span>
   );
 }

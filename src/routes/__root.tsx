@@ -90,7 +90,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:title", content: "Rentroll: cross-border property management" },
       {
         property: "og:description",
-        content: "Property management for owners in the USA with property in Nigeria, and the agencies that manage for them.",
+        content:
+          "Property management for owners in the USA with property in Nigeria, and the agencies that manage for them.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

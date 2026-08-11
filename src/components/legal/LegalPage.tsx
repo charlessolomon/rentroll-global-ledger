@@ -33,7 +33,9 @@ export function LegalPage({
         <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
           Last updated {updated}
         </p>
-        <h1 className="mt-2 font-display text-3xl font-semibold leading-tight sm:text-4xl">{title}</h1>
+        <h1 className="mt-2 font-display text-3xl font-semibold leading-tight sm:text-4xl">
+          {title}
+        </h1>
         <p className="mt-4 text-sm leading-relaxed text-muted-foreground">{intro}</p>
         <div className="mt-10 space-y-8">{children}</div>
 

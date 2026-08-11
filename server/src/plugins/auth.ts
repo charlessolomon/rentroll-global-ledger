@@ -48,9 +48,7 @@ declare module "fastify" {
   }
   interface FastifyInstance {
     requireAuth: (request: import("fastify").FastifyRequest) => Promise<AuthenticatedUser>;
-    optionalAuth: (
-      request: import("fastify").FastifyRequest,
-    ) => Promise<AuthenticatedUser | null>;
+    optionalAuth: (request: import("fastify").FastifyRequest) => Promise<AuthenticatedUser | null>;
   }
 }
 
