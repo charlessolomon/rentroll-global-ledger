@@ -86,11 +86,54 @@ by the trigger. That is the audit trail working as designed, so the seed bends
 around it. Each reseed therefore leaves the audit trail intact and growing,
 which is the honest record.
 
+## AI features
+
+Every AI feature in this product runs on the `ai` Supabase Edge Function. The
+API service holds no model credential and contains no model client — the only
+code that reaches Anthropic is `supabase/functions/ai/index.ts`.
+
+That is deliberate. The API container is redeployed on every push and its
+environment is readable by anything that can see the service config; keeping the
+key in Supabase's secret store means the API can be compromised without the
+model credential going with it, and there is exactly one place to rotate.
+
+The call path is:
+
+```
+browser -> API (gathers facts from SQL, checks permission)
+        -> Edge Function (holds the key, re-checks membership + toggle)
+        -> Claude
+```
+
+Facts are gathered by the API, in SQL, in `numeric`. The Edge Function receives
+figures and is told not to do arithmetic — which is what makes the number in a
+draft the number in the ledger.
+
+### Configuring it
+
+```bash
+supabase secrets set ANTHROPIC_API_KEY=sk-ant-... --project-ref <ref>
+supabase functions deploy ai --project-ref <ref>
+```
+
+Without the secret the function returns 503 with an explanatory message rather
+than failing opaquely. Deployment can also be done over the Management API,
+which accepts newer `sbp_v0_` tokens that the CLI currently rejects:
+
+```bash
+curl -X POST -H "Authorization: Bearer $SUPABASE_PAT" \
+  "https://api.supabase.com/v1/projects/<ref>/functions/deploy?slug=ai" \
+  -F 'metadata={"entrypoint_path":"index.ts","name":"ai","verify_jwt":true}' \
+  -F "file=@supabase/functions/ai/index.ts;type=application/typescript" \
+  -F "file=@supabase/functions/ai/prompts.ts;type=application/typescript"
+```
+
 ## Tests
 
 ```bash
-cd server && npm test      # 18 RLS / ledger / audit tests, real database
-cd server && npm run smoke # 39 end-to-end checks against a RUNNING API
+cd server && npm test      # 59 RLS / ledger / audit / fees / notification tests
+cd server && npm run smoke # 92 end-to-end checks against a RUNNING API
+npm test                   # (repo root) 11 rent-timeline geometry tests
 ```
 
 `npm test` covers all four access-control layers, the ledger invariants and
@@ -116,6 +159,15 @@ npm run verify:migrations     # runs PENDING migrations in a transaction, ROLLS 
 
 That executes every statement against the real database and reverts, so broken
 SQL fails on a throwaway transaction rather than half-applying to your schema.
+
+> **One case it structurally cannot validate: a new enum value used by a later
+> migration.** Postgres refuses to use an enum value in the transaction that
+> added it, and `verify:migrations` runs every pending migration in ONE
+> transaction — so a pair like "0017 adds `message.view`, 0018 uses it" always
+> fails there with `unsafe use of new value`. That is not a broken migration.
+> Apply such a pair as two separate transactions (one `npm run seed <file>` per
+> file), which is what the real migration runner does anyway.
+
 Once it passes:
 
 ```bash

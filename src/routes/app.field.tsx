@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   Camera,
@@ -253,8 +253,10 @@ function FieldPortal() {
           Record a move in, move out or routine inspection with photos of every room. Inspection
           notes feed the deposit decision at the end of a tenancy.
         </p>
-        <Button size="sm" variant="outline" className="mt-3 h-11" disabled>
-          Start an inspection
+        {/* Was disabled with no way forward. Inspections are now a real
+            workflow, so this goes to it rather than sitting inert. */}
+        <Button asChild size="sm" variant="outline" className="mt-3 h-11">
+          <Link to="/app/inspections">Start an inspection</Link>
         </Button>
       </div>
 

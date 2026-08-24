@@ -19,7 +19,7 @@ import { apiFetch } from "@/lib/api-client";
  */
 
 export type UploadKind =
-  "property" | "unit" | "work-order" | "payment-proof" | "document" | "organisation";
+  "property" | "unit" | "work-order" | "payment-proof" | "document" | "organisation" | "inspection";
 
 interface SignedUpload {
   path: string;

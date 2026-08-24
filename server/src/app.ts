@@ -19,14 +19,24 @@ import { sessionRoutes } from "./modules/session/routes.js";
 import { organisationRoutes } from "./modules/organisations/routes.js";
 import { referenceRoutes } from "./modules/reference/routes.js";
 import { portfolioRoutes } from "./modules/portfolio/routes.js";
+import { portfolioWriteRoutes } from "./modules/portfolio/write-routes.js";
 import { tenancyRoutes, tenancyWriteRoutes } from "./modules/tenancies/routes.js";
 import { moneyRoutes } from "./modules/money/routes.js";
 import { operationsRoutes } from "./modules/operations/routes.js";
+import { operationsWriteRoutes } from "./modules/operations/write-routes.js";
 import { mediaRoutes } from "./modules/media/routes.js";
 import { portalRoutes } from "./modules/portal/routes.js";
 import { ownerRoutes } from "./modules/owner/routes.js";
 import { settingsRoutes } from "./modules/settings/routes.js";
 import { complianceRoutes } from "./modules/compliance/routes.js";
+import { publicRoutes } from "./modules/public/routes.js";
+import { aiRoutes } from "./modules/ai/routes.js";
+import { messageRoutes } from "./modules/messages/routes.js";
+import { documentRoutes } from "./modules/documents/routes.js";
+import { inspectionRoutes } from "./modules/inspections/routes.js";
+import { notificationRoutes } from "./modules/notifications/routes.js";
+import { accountingRoutes } from "./modules/accounting/routes.js";
+import { importRoutes } from "./modules/import/routes.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -158,15 +168,25 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(organisationRoutes, { prefix: "/v1" });
   await app.register(referenceRoutes, { prefix: "/v1" });
   await app.register(portfolioRoutes, { prefix: "/v1" });
+  await app.register(portfolioWriteRoutes, { prefix: "/v1" });
   await app.register(tenancyRoutes, { prefix: "/v1" });
   await app.register(tenancyWriteRoutes, { prefix: "/v1" });
   await app.register(moneyRoutes, { prefix: "/v1" });
   await app.register(operationsRoutes, { prefix: "/v1" });
+  await app.register(operationsWriteRoutes, { prefix: "/v1" });
   await app.register(mediaRoutes, { prefix: "/v1" });
   await app.register(portalRoutes, { prefix: "/v1" });
   await app.register(ownerRoutes, { prefix: "/v1" });
   await app.register(settingsRoutes, { prefix: "/v1" });
   await app.register(complianceRoutes, { prefix: "/v1" });
+  await app.register(publicRoutes, { prefix: "/v1" });
+  await app.register(aiRoutes, { prefix: "/v1" });
+  await app.register(messageRoutes, { prefix: "/v1" });
+  await app.register(documentRoutes, { prefix: "/v1" });
+  await app.register(inspectionRoutes, { prefix: "/v1" });
+  await app.register(notificationRoutes, { prefix: "/v1" });
+  await app.register(accountingRoutes, { prefix: "/v1" });
+  await app.register(importRoutes, { prefix: "/v1" });
 
   return app;
 }

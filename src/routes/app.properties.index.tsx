@@ -17,6 +17,7 @@ import {
 import { CardGridSkeleton, QueryState } from "@/components/kit/QueryState";
 import { useJurisdictions, useProperties } from "@/lib/queries";
 import { useCan } from "@/lib/session-context";
+import { PropertyDialog } from "@/components/portfolio/PropertyDialog";
 
 export const Route = createFileRoute("/app/properties/")({
   head: () => ({
@@ -40,6 +41,7 @@ export const Route = createFileRoute("/app/properties/")({
 function PropertiesPage() {
   const [query, setQuery] = useState("");
   const [jurisdiction, setJurisdiction] = useState("all");
+  const [adding, setAdding] = useState(false);
 
   const canCreate = useCan("property.create");
   const { data, isLoading, error, refetch } = useProperties();
@@ -80,7 +82,9 @@ function PropertiesPage() {
       subtitle={isLoading ? "Loading…" : `${properties.length} in your scope`}
       actions={
         canCreate ? (
-          <Button size="sm" className="gap-1.5">
+          // Was inert. This is the front door to the whole product — without it
+          // a new customer cannot enter their first building.
+          <Button size="sm" className="gap-1.5" onClick={() => setAdding(true)}>
             <Plus className="h-4 w-4" /> Add property
           </Button>
         ) : null
@@ -122,10 +126,22 @@ function PropertiesPage() {
           <EmptyState
             icon={<Building2 className="h-7 w-7" />}
             title={properties.length === 0 ? "No properties yet" : "No properties match"}
+            // An empty list means two different things, and telling an admin
+            // setting up their agency that their "access is scoped" sends them
+            // to an administrator who is themselves.
             body={
-              properties.length === 0
-                ? "Your access is scoped to specific properties, and none are assigned to you yet."
-                : "Try a different search term or clear the jurisdiction filter."
+              properties.length > 0
+                ? "Try a different search term or clear the jurisdiction filter."
+                : canCreate
+                  ? "Add your first building to start letting. You can add its units straight afterwards."
+                  : "Your access is scoped to specific properties, and none are assigned to you yet."
+            }
+            action={
+              properties.length === 0 && canCreate ? (
+                <Button onClick={() => setAdding(true)}>
+                  <Plus className="mr-1.5 h-4 w-4" /> Add a property
+                </Button>
+              ) : null
             }
           />
         }
@@ -206,6 +222,8 @@ function PropertiesPage() {
           })}
         </div>
       </QueryState>
+
+      {adding ? <PropertyDialog open={adding} onOpenChange={setAdding} /> : null}
     </AppShell>
   );
 }

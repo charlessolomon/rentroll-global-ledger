@@ -109,7 +109,7 @@ ACCESS CONTROL — FOUR INDEPENDENT LAYERS
    Field — assigned work orders and inspections only, no money at all
 
 4. SCOPE — which properties. An Agent scoped to two properties sees only those two everywhere: lists, search, command palette, dashboard counts. Absent, not hidden.
-
+sbp_v0_48746e30fe545ecfb432d957f6bbbe8aab4e360a
 Gate in three places in this order: filter inside the src/data/ accessors first, then route guards, then hide navigation. Hiding navigation alone is not access control.
 
 Export one can(permission, record?) helper. No component checks role names directly.

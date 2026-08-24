@@ -115,7 +115,10 @@ export function notificationProvider(): NotificationProvider {
  * is obviously broken and gets fixed; one that says "your rent of  is due" looks
  * like a typo and ships.
  */
-export function render(template: string, values: Record<string, string | null>): string {
+export function render(
+  template: string,
+  values: Record<string, string | null | undefined>,
+): string {
   return template.replace(/\{\{(\w+)\}\}/g, (whole, key: string) => {
     const value = values[key];
     return value === null || value === undefined ? whole : value;

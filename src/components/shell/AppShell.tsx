@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { AppSidebar } from "./AppSidebar";
 import { AppTopbar } from "./AppTopbar";
+import { CommandPalette, useCommandPalette } from "./CommandPalette";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 
 export function AppShell({
@@ -16,8 +17,13 @@ export function AppShell({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
+  // Bound once, at the shell, so every screen gets Cmd+K without binding it —
+  // and so there is exactly one palette in the tree rather than one per route.
+  const [paletteOpen, setPaletteOpen] = useCommandPalette();
+
   return (
     <div className="flex min-h-screen w-full bg-background">
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <AppSidebar className="hidden lg:flex" />
 
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
@@ -27,7 +33,12 @@ export function AppShell({
       </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <AppTopbar title={title} subtitle={subtitle} onOpenMenu={() => setMenuOpen(true)} />
+        <AppTopbar
+          title={title}
+          subtitle={subtitle}
+          onOpenMenu={() => setMenuOpen(true)}
+          onOpenPalette={() => setPaletteOpen(true)}
+        />
         {actions ? (
           <div className="flex flex-wrap items-center justify-end gap-2 border-b border-border bg-surface px-4 py-3 sm:px-6 lg:px-8">
             {actions}

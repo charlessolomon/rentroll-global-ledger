@@ -165,6 +165,48 @@ export interface SessionPayload {
   memberships: SessionMembership[];
 }
 
+/**
+ * The public application form's client.
+ *
+ * Separate from `apiFetch` because it must NOT attach a bearer token: an
+ * applicant has no account, and `getAccessToken()` would attach whichever
+ * staff session happens to be in localStorage if an agent opened the link on
+ * their own machine — silently making a public form behave as that member.
+ */
+export async function publicFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (options.body !== undefined) headers["content-type"] = "application/json";
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      ...(options.signal ? { signal: options.signal } : {}),
+      credentials: "omit",
+    });
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
+    throw new ApiError("internal", "Could not reach the server. Check your connection.", 0);
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const envelope = (payload ?? {}) as ErrorEnvelope;
+    throw new ApiError(
+      (envelope.error?.code as ApiErrorCode) ?? "internal",
+      envelope.error?.message ?? `Request failed with status ${response.status}.`,
+      response.status,
+      envelope.error?.requestId,
+      envelope.error?.fields,
+    );
+  }
+
+  return payload as T;
+}
+
 export const api = {
   session: () => apiFetch<SessionPayload>("/v1/session"),
 

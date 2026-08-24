@@ -119,6 +119,8 @@ export type Permission =
   | "inspection.record"
   | "document.view"
   | "document.send"
+  | "message.view"
+  | "message.send"
   | "user.invite"
   | "fee_rules.edit"
   | "org.settings"

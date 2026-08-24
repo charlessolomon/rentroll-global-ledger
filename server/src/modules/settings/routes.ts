@@ -41,6 +41,12 @@ export const ALERT_KEYS = [
   "work_order_status",
   "compliance_due_30",
   "compliance_due_7",
+  // A copy of an in-app message pushed to a real channel. Configurable like
+  // every other alert, so an organisation that only wants the thread can turn
+  // the email copy off without a code change.
+  "message_received",
+  "document_signature_request",
+  "document_signature_reminder",
 ] as const;
 
 export async function settingsRoutes(fastify: FastifyInstance): Promise<void> {

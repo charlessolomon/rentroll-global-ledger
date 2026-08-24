@@ -1,5 +1,15 @@
 import { Link, createFileRoute, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Building2, FileWarning, MapPin, Users } from "lucide-react";
+import { useState } from "react";
+import {
+  ArrowLeft,
+  Building2,
+  FileWarning,
+  MapPin,
+  Megaphone,
+  Pencil,
+  Plus,
+  Users,
+} from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { CurrencyStack, MoneyText, RentText } from "@/components/kit/Money";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
@@ -17,7 +27,23 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useJurisdiction, useProperty, useTenancies } from "@/lib/queries";
+import { useJurisdiction, useListingDescription, useProperty, useTenancies } from "@/lib/queries";
+import { AiDraft } from "@/components/ai/AiDraft";
+import { RecordThreads } from "@/components/messages/RecordThreads";
+import { PropertyDialog, type PropertyDraft } from "@/components/portfolio/PropertyDialog";
+import { UnitDialog, type UnitDraft } from "@/components/portfolio/UnitDialog";
+import { OwnersPanel } from "@/components/portfolio/OwnersPanel";
+import { ScreeningCriteriaPanel } from "@/components/compliance/ScreeningCriteriaPanel";
+import type { PropertyType, UnitStatus } from "@/lib/queries";
+import type { RentCycle } from "@/types";
+import { useCan } from "@/lib/session-context";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { formatDate } from "@/lib/portfolio";
 import { toMoney } from "@/lib/money";
 import type { Tenancy, Unit } from "@/types";
@@ -60,6 +86,14 @@ const DOCUMENT_TYPE_LABEL: Record<string, string> = {
 
 function PropertyDetail() {
   const { propertyId } = useParams({ from: "/app/properties/$propertyId" });
+  const canUseAi = useCan("ai.use");
+  const canEditUnits = useCan("unit.edit");
+  const canEditProperty = useCan("property.edit");
+
+  const [listingUnit, setListingUnit] = useState<{ id: string; label: string } | null>(null);
+  const [addingUnit, setAddingUnit] = useState(false);
+  const [editingUnit, setEditingUnit] = useState<UnitDraft | null>(null);
+  const [editingProperty, setEditingProperty] = useState(false);
 
   const { data, isLoading, error, refetch } = useProperty(propertyId);
   // Tenancies live behind their own endpoint rather than being nested in the
@@ -89,11 +123,18 @@ function PropertyDetail() {
           : undefined
       }
       actions={
-        <Button asChild variant="ghost" size="sm" className="gap-1.5">
-          <Link to="/app/properties">
-            <ArrowLeft className="h-4 w-4" /> All properties
-          </Link>
-        </Button>
+        <>
+          <Button asChild variant="ghost" size="sm" className="gap-1.5">
+            <Link to="/app/properties">
+              <ArrowLeft className="h-4 w-4" /> All properties
+            </Link>
+          </Button>
+          {property && canEditProperty ? (
+            <Button variant="outline" size="sm" onClick={() => setEditingProperty(true)}>
+              <Pencil className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Edit
+            </Button>
+          ) : null}
+        </>
       }
     >
       <QueryState
@@ -156,10 +197,25 @@ function PropertyDetail() {
                 </div>
 
                 <TabsContent value="units" className="mt-4">
+                  {canEditUnits ? (
+                    <div className="mb-4 flex justify-end">
+                      <Button size="sm" variant="outline" onClick={() => setAddingUnit(true)}>
+                        <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Add a unit
+                      </Button>
+                    </div>
+                  ) : null}
+
                   {units.length === 0 ? (
                     <EmptyState
                       title="No units recorded"
-                      body="Add units to start letting this property."
+                      body="Add units to start letting this property. A property with no units cannot take an application or a tenancy."
+                      action={
+                        canEditUnits ? (
+                          <Button onClick={() => setAddingUnit(true)}>
+                            <Plus className="mr-1.5 h-4 w-4" aria-hidden /> Add a unit
+                          </Button>
+                        ) : null
+                      }
                     />
                   ) : (
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -209,6 +265,50 @@ function PropertyDetail() {
                                 ))}
                               </div>
                             ) : null}
+
+                            {/* A listing description written only from this
+                                unit's recorded facts. A listing that oversells
+                                is how an agency ends up with an applicant who
+                                withdraws at the viewing. */}
+                            <div className="mt-1 flex gap-2">
+                              {canEditUnits ? (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="flex-1"
+                                  onClick={() =>
+                                    setEditingUnit({
+                                      id: unit.id,
+                                      label: unit.label,
+                                      bedrooms: String(unit.bedrooms),
+                                      bathrooms: String(unit.bathrooms),
+                                      sizeSqm: unit.sizeSqm ? String(unit.sizeSqm) : "",
+                                      marketRentAmount: unit.marketRent?.amount ?? "",
+                                      marketRentCurrency: (unit.marketRent?.currency ?? "NGN") as
+                                        "NGN" | "USD",
+                                      rentCycle: unit.rentCycle as RentCycle,
+                                      amenities: unit.amenities,
+                                      status: unit.status as UnitStatus,
+                                    })
+                                  }
+                                >
+                                  <Pencil className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                                  Edit
+                                </Button>
+                              ) : null}
+
+                              {canUseAi ? (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="flex-1"
+                                  onClick={() => setListingUnit({ id: unit.id, label: unit.label })}
+                                >
+                                  <Megaphone className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                                  Listing
+                                </Button>
+                              ) : null}
+                            </div>
                           </div>
                         </article>
                       ))}
@@ -360,27 +460,15 @@ function PropertyDetail() {
             </div>
 
             <aside className="space-y-5">
-              <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
-                <SectionHeading title="Owners" description="Ownership shares on record" />
-                {owners.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No ownership recorded.</p>
-                ) : (
-                  <ul className="space-y-3">
-                    {owners.map((owner) => (
-                      <li
-                        key={owner.id}
-                        className="flex items-center justify-between gap-3 text-sm"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Users className="h-3.5 w-3.5 text-muted-foreground" />
-                          {owner.name}
-                        </span>
-                        <span className="tabular font-medium">{Number(owner.sharePercent)}%</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+              <OwnersPanel propertyId={propertyId} owners={owners} />
+
+              {/* US jurisdictions only — returns null elsewhere, so a Lagos
+                  property never shows a screening standard it has no regime for. */}
+              <ScreeningCriteriaPanel
+                propertyId={propertyId}
+                propertyName={property.name}
+                jurisdictionCode={property.jurisdictionCode}
+              />
 
               {jurisdiction ? (
                 <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
@@ -444,11 +532,114 @@ function PropertyDetail() {
                   </span>
                 </p>
               </section>
+              {/* OWNER UPDATES. The co-owners on this property are added to
+                  the thread automatically, which is what makes a monthly note
+                  to an absent landlord a two-minute job rather than four
+                  separate emails. */}
+              <RecordThreads
+                kind="owner"
+                subjectId={propertyId}
+                defaultSubject={`${property.name} — owner update`}
+                title="Owner updates"
+                description="Everyone with a current share is added for you."
+              />
             </aside>
           </div>
         ) : null}
       </QueryState>
+
+      {listingUnit ? (
+        <ListingDialog unit={listingUnit} onClose={() => setListingUnit(null)} />
+      ) : null}
+
+      {addingUnit && property ? (
+        <UnitDialog
+          open
+          onOpenChange={setAddingUnit}
+          propertyId={propertyId}
+          // A Lagos property's units default to naira and annual rent; a US one
+          // to dollars and monthly. Both remain changeable on the form.
+          defaultCurrency={property.jurisdictionCode.startsWith("NG") ? "NGN" : "USD"}
+        />
+      ) : null}
+
+      {editingUnit && property ? (
+        <UnitDialog
+          open
+          onOpenChange={(next) => (next ? undefined : setEditingUnit(null))}
+          propertyId={propertyId}
+          defaultCurrency={property.jurisdictionCode.startsWith("NG") ? "NGN" : "USD"}
+          existing={editingUnit}
+        />
+      ) : null}
+
+      {editingProperty && property ? (
+        <PropertyDialog
+          open
+          onOpenChange={setEditingProperty}
+          existing={
+            {
+              id: property.id,
+              name: property.name,
+              addressLine: property.addressLine,
+              city: property.city,
+              region: property.region,
+              jurisdictionCode: property.jurisdictionCode,
+              propertyType: property.propertyType as PropertyType,
+              description: property.description,
+              yearBuilt: property.yearBuilt ? String(property.yearBuilt) : "",
+              applicationFeeMode: property.applicationFeeMode,
+              applicationFeeAmount: property.applicationFee?.amount ?? "",
+              applicationFeeCurrency: (property.applicationFee?.currency ?? "NGN") as "NGN" | "USD",
+              applicationsOpen: true,
+            } satisfies PropertyDraft
+          }
+        />
+      ) : null}
     </AppShell>
+  );
+}
+
+/**
+ * The listing description.
+ *
+ * Composed only from what the unit record actually says — bedrooms, size,
+ * amenities, rent with its cycle, how many photographs are on file. Where a
+ * fact is absent the sentence that would have used it is omitted rather than
+ * guessed at, and a unit with no photographs is told so, because a listing
+ * without photographs is largely ignored.
+ */
+function ListingDialog({
+  unit,
+  onClose,
+}: {
+  unit: { id: string; label: string };
+  onClose: () => void;
+}) {
+  const listing = useListingDescription();
+
+  return (
+    <Dialog open onOpenChange={(next) => (next ? undefined : onClose())}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Listing for {unit.label}</DialogTitle>
+          <DialogDescription>
+            Written from this unit's own facts. Check it against the property before publishing.
+          </DialogDescription>
+        </DialogHeader>
+
+        <AiDraft
+          title="Listing description"
+          generateLabel="Write a listing"
+          output={listing.data?.output}
+          isPending={listing.isPending}
+          error={listing.error}
+          onGenerate={() => listing.mutate({ unitId: unit.id })}
+          rows={8}
+          className="border-0 p-0 shadow-none"
+        />
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -71,3 +71,37 @@ export function ChargeStatusPill({ status }: { status: Charge["status"] }) {
   const meta = CHARGE_STATUS[status];
   return <Pill tone={meta.tone}>{meta.label}</Pill>;
 }
+
+/**
+ * WORK ORDER STATUS.
+ *
+ * The tone ladder is deliberate rather than decorative. An EMERGENCY that is
+ * still `open` is the most urgent thing on any maintenance screen, so `open`
+ * carries the overdue tone — the same red used for money that is late. A job
+ * sitting unassigned is a job nobody has picked up, and colouring it neutral is
+ * how it stays that way for a fortnight.
+ *
+ * `on_hold` is muted rather than red on purpose: somebody has decided to pause
+ * it, so it is not an unnoticed failure — it is a deliberate state that should
+ * not compete for attention with the ones nobody has looked at.
+ */
+const WORK_ORDER_STATUS: Record<
+  "open" | "assigned" | "in_progress" | "on_hold" | "closed" | "cancelled",
+  { label: string; tone: Tone }
+> = {
+  open: { label: "Open", tone: "overdue" },
+  assigned: { label: "Assigned", tone: "due" },
+  in_progress: { label: "In progress", tone: "info" },
+  on_hold: { label: "On hold", tone: "muted" },
+  closed: { label: "Closed", tone: "paid" },
+  cancelled: { label: "Cancelled", tone: "muted" },
+};
+
+export function WorkOrderStatusPill({
+  status,
+}: {
+  status: "open" | "assigned" | "in_progress" | "on_hold" | "closed" | "cancelled";
+}) {
+  const entry = WORK_ORDER_STATUS[status] ?? { label: status, tone: "neutral" as Tone };
+  return <Pill tone={entry.tone}>{entry.label}</Pill>;
+}

@@ -56,6 +56,15 @@ const schema = z
     SUPABASE_JWT_SECRET: z.string().min(20).optional(),
     SUPABASE_JWT_ISSUER: z.string().url().optional(),
 
+    /**
+     * NOTE: there is deliberately no ANTHROPIC_API_KEY here.
+     *
+     * This service never calls a model. Every AI feature goes through the `ai`
+     * Supabase Edge Function, which holds the key in Supabase's secret store —
+     * so this container can be compromised without the model credential going
+     * with it, and there is exactly one place to rotate. See lib/ai-edge.ts.
+     */
+
     CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://127.0.0.1:3000"),
 
     RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),

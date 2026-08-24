@@ -6,6 +6,7 @@ import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
 import { Button } from "@/components/ui/button";
 import { QueryState, StatSkeleton, TableSkeleton } from "@/components/kit/QueryState";
+import { FirstRunChecklist } from "@/components/shell/FirstRunChecklist";
 import { RentTimeline } from "@/components/kit/RentTimeline";
 import { useCharges, useDashboard, useJurisdictions, type Money } from "@/lib/queries";
 import { useCan, useSession } from "@/lib/session-context";
@@ -66,6 +67,11 @@ function Dashboard() {
         organisation ? `${organisation.name} · ${membership?.roleLabel ?? ""}`.trim() : undefined
       }
     >
+      {/* Above the figures, because on an empty organisation the figures are
+          all zero and say nothing about what to do next. It removes itself
+          once all four steps are done. */}
+      {counts ? <FirstRunChecklist counts={counts} /> : null}
+
       <QueryState
         isLoading={isLoading}
         error={error}

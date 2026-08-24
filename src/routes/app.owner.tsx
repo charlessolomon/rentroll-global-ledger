@@ -1,4 +1,5 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 import { Building2, Download, FileText, PieChart } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState, SectionHeading } from "@/components/kit/Layout";
@@ -6,6 +7,10 @@ import { QueryState, StatSkeleton } from "@/components/kit/QueryState";
 import { Pill } from "@/components/kit/Pill";
 import { Button } from "@/components/ui/button";
 import { useOwner } from "@/lib/queries";
+import {
+  StatementDocument,
+  type StatementForPrint,
+} from "@/components/documents/StatementDocument";
 import { formatAmount, formatDecimal } from "@/lib/money";
 import { formatDate } from "@/lib/portfolio";
 
@@ -40,6 +45,7 @@ export const Route = createFileRoute("/app/owner")({
  */
 function OwnerView() {
   const { data, isLoading, error, refetch } = useOwner();
+  const [printing, setPrinting] = useState<StatementForPrint | null>(null);
 
   const owner = data?.owner;
   const properties = data?.properties ?? [];
@@ -244,7 +250,14 @@ function OwnerView() {
                         <p className="mt-3 text-sm text-muted-foreground">{statement.note}</p>
                       ) : null}
 
-                      <Button variant="outline" size="sm" className="mt-4" disabled>
+                      {/* Was inert. Opens the branded statement — the agent's
+                          logo, not ours — which the browser saves as a PDF. */}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-4"
+                        onClick={() => setPrinting(statement)}
+                      >
                         <Download className="mr-1.5 h-4 w-4" /> Download PDF
                       </Button>
                     </li>
@@ -263,6 +276,14 @@ function OwnerView() {
           </div>
         ) : null}
       </QueryState>
+
+      {printing ? (
+        <StatementDocument
+          statement={printing}
+          ownerName={owner?.name ?? "Owner"}
+          onClose={() => setPrinting(null)}
+        />
+      ) : null}
     </AppShell>
   );
 }

@@ -13,7 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
-import { useAuditLog, useMembers } from "@/lib/queries";
+import { useAiDrafts, useAuditLog, useMembers } from "@/lib/queries";
 import { useCan } from "@/lib/session-context";
 
 export const Route = createFileRoute("/app/admin")({
@@ -195,6 +195,105 @@ function AdminPage() {
           </QueryState>
         )}
       </section>
+
+      {canViewAudit ? <AiDraftLog /> : null}
     </AppShell>
+  );
+}
+
+/**
+ * EVERY AI DRAFT, WITH WHO SENT IT AND WHETHER THEY EDITED IT.
+ *
+ * This is the accountability half of the AI features, and it sits beside the
+ * audit trail rather than under Settings because the person who needs it is the
+ * one checking on the people using it, not the one configuring it.
+ *
+ * "Edited before sending" is the column that matters. A row that says a person
+ * changed the draft is evidence a human was in the loop; a long run of unedited
+ * sends is worth a conversation, which is exactly what a log is for.
+ */
+function AiDraftLog() {
+  const drafts = useAiDrafts();
+  const rows = drafts.data?.drafts ?? [];
+
+  return (
+    <section className="mt-6 rounded-xl border border-border bg-card p-5 shadow-plate">
+      <SectionHeading
+        title="AI drafts"
+        description="Everything generated, who sent it, and whether they changed it first"
+      />
+
+      <QueryState
+        isLoading={drafts.isLoading}
+        error={drafts.error}
+        onRetry={() => void drafts.refetch()}
+        skeleton={<TableSkeleton rows={4} />}
+        isEmpty={rows.length === 0}
+        empty={
+          <EmptyState
+            title="Nothing generated yet"
+            body="Drafts appear here the moment anyone uses an AI feature, whether or not they send the result."
+          />
+        }
+      >
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Feature</TableHead>
+                <TableHead>Drafted by</TableHead>
+                <TableHead>Sent</TableHead>
+                <TableHead>Edited first</TableHead>
+                <TableHead>Output</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((draft) => (
+                <TableRow key={draft.id}>
+                  <TableCell className="text-sm font-medium">
+                    {draft.feature.replace(/_/g, " ")}
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      {draft.model}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {draft.createdByName ?? "—"}
+                    <span className="block text-xs text-muted-foreground">
+                      {new Date(draft.createdAt).toLocaleString("en-GB")}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {draft.sentAt ? (
+                      <>
+                        <Pill tone="paid">Sent</Pill>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                          {draft.sentByName ?? "—"}
+                        </span>
+                      </>
+                    ) : (
+                      <Pill tone="muted">Not sent</Pill>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {draft.sentAt ? (
+                      draft.editedBeforeSend ? (
+                        <Pill tone="paid">Edited</Pill>
+                      ) : (
+                        <Pill tone="due">Unedited</Pill>
+                      )
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="max-w-md text-xs text-muted-foreground">
+                    <span className="line-clamp-2">{draft.output}</span>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </QueryState>
+    </section>
   );
 }

@@ -44,7 +44,16 @@ function admin(): SupabaseClient {
  * be located or removed without a database lookup.
  */
 export type MediaKind =
-  "property" | "unit" | "work-order" | "payment-proof" | "document" | "organisation";
+  | "property"
+  | "unit"
+  | "work-order"
+  | "payment-proof"
+  | "document"
+  | "organisation"
+  // Move-in and move-out photographs. Kept as its own kind rather than folded
+  // into "unit" because it is evidence behind a deposit deduction and must
+  // survive the tenancy — and the unit — that produced it.
+  | "inspection";
 
 const KINDS: readonly MediaKind[] = [
   "property",
@@ -53,6 +62,7 @@ const KINDS: readonly MediaKind[] = [
   "payment-proof",
   "document",
   "organisation",
+  "inspection",
 ];
 
 const EXTENSION_BY_TYPE: Record<string, string> = {

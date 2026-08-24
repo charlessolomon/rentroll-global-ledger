@@ -345,7 +345,12 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
                  and due_date is not null and due_date < current_date)::int as compliance_overdue,
              (select count(*) from public.properties where archived_at is null)::int as properties,
              (select count(*) from public.units where archived_at is null)::int as units,
-             (select count(*) from public.units where status = 'occupied')::int as occupied`,
+             (select count(*) from public.units where status = 'occupied')::int as occupied,
+             -- The first-run checklist asks four questions: is there a
+             -- property, a unit, a tenancy, and has money been recorded. The
+             -- first two were already counted; these are the other two.
+             (select count(*) from public.tenancies)::int as tenancies,
+             (select count(*) from public.payments where voided_at is null)::int as payments`,
         );
 
         return {
@@ -371,6 +376,136 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
             properties: 0,
             units: 0,
             occupied: 0,
+          },
+        };
+      });
+    },
+  );
+
+  // ------------------------------------------------------------- the receipt
+
+  /**
+   * Everything a receipt needs, in one request.
+   *
+   * A RECEIPT IS THE ONE ARTIFACT A TENANT KEEPS. It gets forwarded to a
+   * spouse, shown to a landlord, and produced two years later in a dispute, so
+   * it has to stand alone: the organisation's own identity at the top, an
+   * itemised breakdown of exactly what the money settled, and a reference in a
+   * form a person can read down a phone line.
+   *
+   * The ITEMISATION is the point. "₦5,175,000 received" tells a tenant nothing;
+   * "₦4,500,000 rent for 2026, ₦450,000 agency fee, ₦225,000 legal fee" is what
+   * makes it a record rather than a number. Allocations are the source of that,
+   * which is why a payment with none says so plainly instead of implying the
+   * money was applied.
+   *
+   * THE ORGANISATION'S BRAND, NOT OURS. A tenant receiving this sees Ashgrove
+   * Estates; that it was produced by Rentroll is not their concern.
+   */
+  app.get(
+    "/organisations/:organisationId/payments/:paymentId/receipt",
+    {
+      schema: {
+        params: params.extend({ paymentId: z.string().uuid() }),
+        response: { 200: z.any() },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, paymentId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth.id, organisationId);
+        // A tenant may fetch their OWN receipt, so this is the visibility floor
+        // rather than a staff-only permission. RLS decides whose rows these are.
+        requireVisibility(context, "payment.view");
+
+        const { rows } = await client.query(
+          `
+          select p.id, p.amount::text as amount, p.currency, p.received_on,
+                 p.method, p.reference, p.note, p.voided_at, p.void_reason,
+                 pa.name as tenant_name, pa.email as tenant_email,
+                 prop.name as property_name, prop.address_line, prop.city,
+                 prop.jurisdiction_code,
+                 u.label as unit_label,
+                 o.name as org_name, o.legal_name, o.logo_url, o.brand_color,
+                 o.support_email, o.support_phone,
+                 recorder.name as recorded_by_name,
+                 coalesce((
+                   select json_agg(json_build_object(
+                     'label',       c.label,
+                     'kind',        c.kind,
+                     'amount',      a.amount::text,
+                     'periodStart', c.period_start,
+                     'periodEnd',   c.period_end,
+                     'refundable',  c.refundable
+                   ) order by c.due_date, c.label)
+                   from public.allocations a
+                   join public.charges c on c.id = a.charge_id
+                   where a.payment_id = p.id
+                 ), '[]'::json) as items
+          from public.payments p
+          join public.tenancies t   on t.id = p.tenancy_id
+          join public.parties pa    on pa.id = p.party_id
+          join public.properties prop on prop.id = t.property_id
+          join public.units u       on u.id = t.unit_id
+          join public.organisations o on o.id = p.organisation_id
+          left join public.users recorder on recorder.id = p.recorded_by
+          where p.id = $1
+          `,
+          [paymentId],
+        );
+
+        const row = rows[0];
+        if (!row) throw notFound("Payment");
+
+        // A licence badge, where the organisation holds a current one. Same
+        // signal the public application form carries.
+        const licence = await client.query(
+          `select body, registration_number
+             from public.organisation_licences
+            where organisation_id = $1 and expires_on >= current_date
+            limit 1`,
+          [organisationId],
+        );
+
+        return {
+          receipt: {
+            paymentId: row.id,
+            reference: row.reference,
+            amount: { amount: row.amount, currency: row.currency },
+            receivedOn: row.received_on,
+            method: row.method,
+            note: row.note,
+            // A VOID IS AN EVENT, NOT A DELETION. The receipt still renders, and
+            // says clearly that it no longer stands — a tenant holding a
+            // forwarded copy must be able to tell.
+            voided: row.voided_at !== null,
+            voidReason: row.void_reason,
+            items: row.items,
+            recordedByName: row.recorded_by_name,
+          },
+          tenant: { name: row.tenant_name, email: row.tenant_email },
+          property: {
+            name: row.property_name,
+            addressLine: row.address_line,
+            city: row.city,
+            unitLabel: row.unit_label,
+            jurisdictionCode: row.jurisdiction_code,
+          },
+          organisation: {
+            name: row.org_name,
+            legalName: row.legal_name,
+            logoUrl: row.logo_url,
+            brandColor: row.brand_color,
+            supportEmail: row.support_email,
+            supportPhone: row.support_phone,
+            licence: licence.rows[0]
+              ? {
+                  body: licence.rows[0].body,
+                  registrationNumber: licence.rows[0].registration_number,
+                }
+              : null,
           },
         };
       });

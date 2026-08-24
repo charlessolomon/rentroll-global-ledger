@@ -1,9 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Hammer, Wrench } from "lucide-react";
+import { Hammer, HardHat, Wrench } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { Button } from "@/components/ui/button";
 import { EmptyState, SectionHeading } from "@/components/kit/Layout";
-import { Pill } from "@/components/kit/Pill";
+import { Pill, WorkOrderStatusPill } from "@/components/kit/Pill";
 import {
   Select,
   SelectContent,
@@ -12,7 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
-import { useVendors, useWorkOrders } from "@/lib/queries";
+import { useVendors, useWorkOrders, type WorkOrderStatus } from "@/lib/queries";
 import { formatDate } from "@/lib/portfolio";
 import { formatDecimal } from "@/lib/money";
 
@@ -49,18 +50,26 @@ function MaintenancePage() {
       title="Maintenance"
       subtitle={isLoading ? "Loading…" : `${workOrders.length} work orders in your scope`}
       actions={
-        <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger className="w-[12rem]" aria-label="Filter by status">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All work orders</SelectItem>
-            <SelectItem value="open">Open</SelectItem>
-            <SelectItem value="assigned">Assigned</SelectItem>
-            <SelectItem value="in_progress">In progress</SelectItem>
-            <SelectItem value="closed">Closed</SelectItem>
-          </SelectContent>
-        </Select>
+        <>
+          <Select value={status} onValueChange={setStatus}>
+            <SelectTrigger className="w-[12rem]" aria-label="Filter by status">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All work orders</SelectItem>
+              <SelectItem value="open">Open</SelectItem>
+              <SelectItem value="assigned">Assigned</SelectItem>
+              <SelectItem value="in_progress">In progress</SelectItem>
+              <SelectItem value="closed">Closed</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Button asChild variant="outline" size="sm">
+            <Link to="/app/maintenance/vendors">
+              <HardHat className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Vendors
+            </Link>
+          </Button>
+        </>
       }
     >
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
@@ -106,9 +115,7 @@ function MaintenancePage() {
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
-                      <Pill tone={order["status"] === "closed" ? "paid" : "due"}>
-                        {String(order["status"]).replace(/_/g, " ")}
-                      </Pill>
+                      <WorkOrderStatusPill status={order["status"] as WorkOrderStatus} />
                       <div className="mt-1 text-xs text-muted-foreground">
                         {formatDate(String(order["reportedOn"]).slice(0, 10))}
                       </div>
@@ -134,38 +141,34 @@ function MaintenancePage() {
             <p className="text-sm text-muted-foreground">No vendors yet.</p>
           ) : (
             <ul className="space-y-3">
-              {vendors.map((vendor) => {
-                const rate = vendor["rate_amount"] as string | null;
-                return (
-                  <li
-                    key={vendor["id"] as string}
-                    className="flex items-start justify-between gap-3 border-b border-border pb-3 last:border-0 last:pb-0"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium">{vendor["name"] as string}</div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {vendor["trade"] as string}
-                        {vendor["phone"] ? ` · ${vendor["phone"] as string}` : ""}
-                      </div>
+              {vendors.map((vendor) => (
+                <li
+                  key={vendor.id}
+                  className="flex items-start justify-between gap-3 border-b border-border pb-3 last:border-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium">{vendor.name}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {vendor.trade}
+                      {vendor.phone ? ` · ${vendor.phone}` : ""}
                     </div>
-                    <div className="shrink-0 text-right">
-                      {rate ? (
-                        <div className="tabular text-sm">
-                          {formatDecimal(rate, vendor["rate_currency"] as "NGN" | "USD")}
-                          <span className="block text-[0.7rem] text-muted-foreground">
-                            {(vendor["rate_unit"] as string) ?? ""}
-                          </span>
-                        </div>
-                      ) : null}
-                      {/* Derived from work orders, never a stored counter. */}
-                      <div className="text-[0.7rem] text-muted-foreground">
-                        {vendor["jobs_completed"] as number} done · {vendor["jobs_open"] as number}{" "}
-                        open
+                  </div>
+                  <div className="shrink-0 text-right">
+                    {vendor.rate ? (
+                      <div className="tabular text-sm">
+                        {formatDecimal(vendor.rate.amount, vendor.rate.currency)}
+                        <span className="block text-[0.7rem] text-muted-foreground">
+                          {vendor.rateUnit ?? ""}
+                        </span>
                       </div>
+                    ) : null}
+                    {/* Derived from work orders, never a stored counter. */}
+                    <div className="text-[0.7rem] text-muted-foreground">
+                      {vendor.jobsCompleted} done · {vendor.openJobs} open
                     </div>
-                  </li>
-                );
-              })}
+                  </div>
+                </li>
+              ))}
             </ul>
           )}
         </section>

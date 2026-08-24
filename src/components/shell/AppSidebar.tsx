@@ -1,13 +1,17 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
   Banknote,
+  Calculator,
+  Upload,
   Building2,
+  ClipboardCheck,
   ClipboardList,
   FileText,
   Gauge,
   Hammer,
   Home,
   KeyRound,
+  MessageSquare,
   Settings,
   ShieldCheck,
   Users,
@@ -58,6 +62,10 @@ const PRIMARY: NavItem[] = [
   { to: "/app/properties", label: "Properties", icon: Building2, permission: "property.view" },
   { to: "/app/tenancies", label: "Tenancies", icon: ClipboardList, permission: "tenancy.view" },
   { to: "/app/money", label: "Money", icon: Banknote, permission: "payment.view" },
+  // Sits next to Money because they are two halves of one ledger: Money is what
+  // tenants owe and paid, Accounting is what the agency spent and what that
+  // leaves an owner.
+  { to: "/app/accounting", label: "Accounting", icon: Calculator, permission: "payment.view" },
   {
     to: "/app/applications",
     label: "Applications",
@@ -65,7 +73,17 @@ const PRIMARY: NavItem[] = [
     permission: "application.view",
   },
   { to: "/app/maintenance", label: "Maintenance", icon: Hammer, permission: "workorder.view" },
+  { to: "/app/messages", label: "Messages", icon: MessageSquare, permission: "message.view" },
+  {
+    to: "/app/inspections",
+    label: "Inspections",
+    icon: ClipboardCheck,
+    permission: "inspection.record",
+  },
   { to: "/app/people", label: "People", icon: Users, permission: "property.view" },
+  // Behind tenancy.create because that is what it ultimately does — bring
+  // existing lettings in rather than key them one at a time.
+  { to: "/app/import", label: "Import", icon: Upload, permission: "tenancy.create" },
 ];
 
 const ADMIN: NavItem[] = [

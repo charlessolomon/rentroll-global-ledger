@@ -22,7 +22,10 @@ export function formatMoney(money: Money | undefined | null): string {
  * error reaches a receipt.
  */
 export function formatDecimal(value: string, currency: CurrencyCode): string {
-  const parsed = Number(value);
+  // Number("") is 0, not NaN — so without the empty check an absent amount
+  // renders as "₦0" rather than as absent, and a tenant reads a figure that
+  // was never in the ledger.
+  const parsed = value.trim() === "" ? Number.NaN : Number(value);
   if (!Number.isFinite(parsed)) return "-";
   return formatAmount(parsed, currency);
 }

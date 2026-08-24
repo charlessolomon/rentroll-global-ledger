@@ -27,7 +27,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useApplication, useApplicationDecision, useJurisdiction } from "@/lib/queries";
+import {
+  useApplication,
+  useApplicationDecision,
+  useApplicationSummary,
+  useJurisdiction,
+} from "@/lib/queries";
+import { AiDraft } from "@/components/ai/AiDraft";
+import { RecordThreads } from "@/components/messages/RecordThreads";
+import { AdverseActionPanel } from "@/components/compliance/AdverseActionPanel";
 import { formatDate } from "@/lib/portfolio";
 import { toMoney } from "@/lib/money";
 import { useCan } from "@/lib/session-context";
@@ -89,6 +97,7 @@ const ANSWER_SECTIONS: Array<{ title: string; keys: Array<[string, string]> }> =
 function ApplicationDetail() {
   const { applicationId } = Route.useParams();
   const canReview = useCan("application.review");
+  const canUseAi = useCan("ai.use");
 
   const { data, isLoading, error, refetch } = useApplication(applicationId);
   const application = data?.application;
@@ -96,6 +105,8 @@ function ApplicationDetail() {
 
   const { jurisdiction } = useJurisdiction(application?.jurisdictionCode);
   const [decision, setDecision] = useState<"approved" | "declined" | "info_requested" | null>(null);
+
+  const summary = useApplicationSummary();
 
   const coApplicants = (answers["coApplicants"] ?? []) as Array<Record<string, unknown>>;
   const decided = application?.status === "approved" || application?.status === "declined";
@@ -192,6 +203,25 @@ function ApplicationDetail() {
                 ) : null}
               </div>
 
+              {/* THE SUMMARY. It describes; it does not score, rate, rank or
+                  recommend, and the standing line beneath it comes from the
+                  server so this screen cannot render the prose without it.
+                  There is no Send here — the summary is for the reviewer, and
+                  it never becomes part of the decision record. */}
+              {canUseAi ? (
+                <AiDraft
+                  title="Application summary"
+                  description="Plain language, income against rent, verification and reference status, and the gaps."
+                  generateLabel="Summarise this application"
+                  output={summary.data?.output}
+                  isPending={summary.isPending}
+                  error={summary.error}
+                  onGenerate={() => summary.mutate({ applicationId })}
+                  disclaimer={summary.data?.disclaimer}
+                  rows={12}
+                />
+              ) : null}
+
               {/* AFFORDABILITY, shown as facts. It is deliberately not a score,
                   a rating or a recommendation — a person decides. */}
               <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
@@ -282,6 +312,24 @@ function ApplicationDetail() {
 
             <aside className="space-y-4">
               <IdentityCard application={application} dateFormat={jurisdiction?.dateFormat} />
+
+              {/* US jurisdictions only — the component returns null elsewhere,
+                  so a Lagos agency never sees an FCRA screen. */}
+              <AdverseActionPanel
+                applicationId={applicationId}
+                propertyId={application.propertyId}
+                jurisdictionCode={application.jurisdictionCode}
+              />
+
+              {/* "Request more information" is a decision; this is the channel
+                  it actually travels down. Started here so the applicant is in
+                  the thread without anyone having to add them. */}
+              <RecordThreads
+                kind="application"
+                subjectId={applicationId}
+                defaultSubject={`${application.applicantName} — application`}
+                description="Ask for what is missing without leaving the record."
+              />
 
               <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
                 <h3 className="font-display text-sm font-semibold">Property</h3>

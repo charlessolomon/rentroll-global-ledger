@@ -100,6 +100,96 @@ console.log(`Supabase ${SUPABASE_URL}\n`);
   check("an unauthenticated /v1/session is rejected", response.status === 401, `got ${response.status}`);
 }
 
+// ---------------------------------------------------------------- public form
+//
+// The only unauthenticated write surface. Everything here runs with NO token.
+
+console.log("\npublic application form (no login)");
+{
+  const bare = async (path, method = "GET", payload) => {
+    const response = await fetch(`${API}${path}`, {
+      method,
+      headers: payload ? { "content-type": "application/json" } : {},
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+    return { status: response.status, body: await response.json().catch(() => null) };
+  };
+
+  const page = await bare("/v1/public/apply/lekki-phase-1");
+  check("the form loads with no auth header at all", page.status === 200);
+  check(
+    "it is branded as the AGENT, not as Rentroll",
+    page.body?.organisation?.name === "Ashgrove Estates",
+  );
+  check(
+    "a current licence surfaces as a badge",
+    page.body?.organisation?.licence?.body === "LASRERA",
+  );
+  check(
+    "the identity step is enabled for Lagos",
+    page.body?.property?.identityVerificationEnabled === true,
+  );
+  check(
+    "FCRA screening is NOT enabled for Lagos",
+    page.body?.property?.screeningEnabled === false,
+  );
+
+  const unknown = await bare("/v1/public/apply/no-such-property");
+  check("an unknown slug is 404", unknown.status === 404, `got ${unknown.status}`);
+
+  // A full round trip, then cleaned up below.
+  const started = await bare("/v1/public/apply/lekki-phase-1/start", "POST", {
+    name: "Smoke Applicant",
+    email: "smoke-test@example.com",
+  });
+  check("an application can be started anonymously", started.status === 201);
+
+  const id = started.body?.applicationId;
+  const token = started.body?.resumeToken;
+  check("a resume token is issued", typeof token === "string" && token.length >= 32);
+  check("the token is NOT the application id", token !== id);
+
+  if (id && token) {
+    await bare(`/v1/public/applications/${id}`, "PATCH", {
+      resumeToken: token,
+      answers: { employer: "Access Bank" },
+    });
+    const merged = await bare(`/v1/public/applications/${id}`, "PATCH", {
+      resumeToken: token,
+      answers: { monthlyIncome: "940000" },
+    });
+    // The whole point of saving per step: a later save must not wipe an
+    // earlier one, or a dropped connection costs the whole form.
+    check(
+      "answers MERGE across steps rather than replacing",
+      merged.body?.answers?.employer === "Access Bank" &&
+        merged.body?.answers?.monthlyIncome === "940000",
+    );
+
+    const early = await bare(`/v1/public/applications/${id}/submit`, "POST", {
+      resumeToken: token,
+    });
+    check("an unfinished application cannot be submitted", early.status === 400);
+
+    const wrongToken = await bare(`/v1/public/applications/${id}`, "PATCH", {
+      resumeToken: "0".repeat(48),
+      answers: { tamper: 1 },
+    });
+    // 404 rather than 403: a wrong token must be indistinguishable from a
+    // non-existent application, so neither can be probed for.
+    check(
+      "a wrong resume token is 404, not 403 — nothing to probe",
+      wrongToken.status === 404,
+      `got ${wrongToken.status}`,
+    );
+  }
+
+  // NOTE: this leaves one incomplete application for smoke-test@example.com.
+  // The script talks HTTP only and there is deliberately no public delete, so
+  // it cannot tidy up after itself. `npm run seed` clears it — the seed deletes
+  // every application and party in the demo organisations before reinserting.
+}
+
 // ---------------------------------------------------------------- admin
 
 console.log("\nadmin — Adaeze");

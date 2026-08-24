@@ -14,6 +14,9 @@ import {
 import { QueryState, StatSkeleton } from "@/components/kit/QueryState";
 import { RentTimeline } from "@/components/kit/RentTimeline";
 import { useTenancy } from "@/lib/queries";
+import { DocumentsPanel } from "@/components/documents/DocumentsPanel";
+import { RecordThreads } from "@/components/messages/RecordThreads";
+import { NotificationLog } from "@/components/kit/NotificationLog";
 import { formatDate } from "@/lib/portfolio";
 import { CYCLE_LABEL, formatDecimal } from "@/lib/money";
 import type { RentCycle } from "@/types";
@@ -295,6 +298,17 @@ function TenancyDetailPage() {
                     </ul>
                   )}
                 </section>
+
+                <DocumentsPanel
+                  tenancyId={tenancyId}
+                  jurisdictionCode={tenancy["jurisdictionCode"] as string | undefined}
+                  suggestedSigners={[
+                    {
+                      name: tenancy["tenantName"] as string,
+                      partyId: tenancy["partyId"] as string | undefined,
+                    },
+                  ]}
+                />
               </div>
 
               <div className="space-y-5">
@@ -385,6 +399,19 @@ function TenancyDetailPage() {
                       : "Not yet signed"}
                   </div>
                 </section>
+
+                <RecordThreads
+                  kind="tenancy"
+                  subjectId={tenancyId}
+                  defaultSubject={`${tenancy["tenantName"] as string} — ${tenancy["unitLabel"] as string}`}
+                  description="The tenant is added for you. Drafting a reminder happens inside the thread."
+                />
+
+                <NotificationLog
+                  subjectType="Tenancy"
+                  subjectId={tenancyId}
+                  title="What we sent about this tenancy"
+                />
               </div>
             </div>
           </>

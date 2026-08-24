@@ -30,6 +30,7 @@ const KIND_PERMISSION: Record<MediaKind, Permission> = {
   "payment-proof": "payment.record",
   document: "document.send",
   organisation: "org.settings",
+  inspection: "inspection.record",
 };
 
 export async function mediaRoutes(fastify: FastifyInstance): Promise<void> {
@@ -48,6 +49,7 @@ export async function mediaRoutes(fastify: FastifyInstance): Promise<void> {
             "payment-proof",
             "document",
             "organisation",
+            "inspection",
           ]),
           contentType: z.string().max(120),
         }),

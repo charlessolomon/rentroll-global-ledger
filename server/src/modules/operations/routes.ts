@@ -289,6 +289,15 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           [workOrderId],
         );
 
+        // How many expenses are filed against this job. When any exist, the
+        // job's cost is DERIVED from them and must not also be editable by
+        // hand — two screens quoting different figures for the same repair is
+        // the fastest way to lose an owner's trust in both.
+        const { rows: expenseRows } = await client.query<{ count: number }>(
+          `select count(*)::int as count from public.expenses where work_order_id = $1`,
+          [workOrderId],
+        );
+
         return {
           workOrder: {
             ...toWorkOrder(row),
@@ -296,6 +305,8 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
             unitId: row.unit_id,
             jurisdictionCode: row.jurisdiction_code,
             photos: row.photos,
+            /** Non-zero means the cost is derived and not directly editable. */
+            expenseCount: expenseRows[0]?.count ?? 0,
             vendor: row.vendor_id
               ? {
                   id: row.vendor_id,
@@ -498,7 +509,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
 
         const { rows } = await client.query(
           `
-          select v.id, v.name, v.trade, v.phone, v.email, v.avatar_url, v.active,
+          select v.id, v.name, v.trade, v.phone, v.email::text as email, v.avatar_url, v.active,
                  v.rate_amount::text as rate_amount, v.rate_currency, v.rate_unit,
                  -- Derived, never a counter. A stored jobs_completed would drift
                  -- the first time a work order was reopened.
@@ -511,7 +522,24 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           `,
         );
 
-        return { vendors: rows };
+        // Mapped rather than returned raw: every other endpoint in this service
+        // hands the browser camelCase, and a lone snake_case payload here means
+        // the directory renders a column of blanks with no error anywhere.
+        return {
+          vendors: rows.map((v) => ({
+            id: v.id,
+            name: v.name,
+            trade: v.trade,
+            phone: v.phone,
+            email: v.email,
+            avatarUrl: v.avatar_url,
+            active: v.active,
+            rate: v.rate_amount ? { amount: v.rate_amount, currency: v.rate_currency } : null,
+            rateUnit: v.rate_unit,
+            jobsCompleted: v.jobs_completed,
+            openJobs: v.jobs_open,
+          })),
+        };
       });
     },
   );

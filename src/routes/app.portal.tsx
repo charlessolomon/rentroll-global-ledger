@@ -11,8 +11,10 @@ import {
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
+import { Receipt as ReceiptCard } from "@/components/kit/Receipt";
 import { PhotoCapture } from "@/components/kit/PhotoCapture";
 import { QueryState, StatSkeleton } from "@/components/kit/QueryState";
+import { Skeleton } from "@/components/ui/skeleton";
 import { RentTimeline } from "@/components/kit/RentTimeline";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,7 +35,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useJurisdiction, usePortal, useReportProblem } from "@/lib/queries";
+import { useJurisdiction, usePortal, useReceipt, useReportProblem } from "@/lib/queries";
+import { TenantMessages } from "@/components/messages/TenantMessages";
 import { formatDate } from "@/lib/portfolio";
 import { formatDecimal } from "@/lib/money";
 
@@ -68,6 +71,8 @@ export const Route = createFileRoute("/app/portal")({
 function TenantPortal() {
   const { data, isLoading, error, refetch } = usePortal();
   const [reporting, setReporting] = useState(false);
+  const [openReceipt, setOpenReceipt] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
 
   const tenancy = data?.tenancies[0];
   const charges = data?.charges ?? [];
@@ -158,7 +163,11 @@ function TenantPortal() {
               )}
 
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button className="h-11 flex-1 sm:flex-none" disabled={balances.length === 0}>
+                <Button
+                  className="h-11 flex-1 sm:flex-none"
+                  disabled={balances.length === 0}
+                  onClick={() => setPaying(true)}
+                >
                   <Wallet className="mr-1.5 h-4 w-4" /> Pay now
                 </Button>
               </div>
@@ -210,6 +219,10 @@ function TenantPortal() {
               </section>
             ) : null}
 
+            {/* MESSAGES. A tenant replies here; they raise a problem through
+                the button above, which attaches photographs to a real job. */}
+            <TenantMessages agentName={organisation?.name ?? "your agent"} />
+
             {/* MY RECEIPTS */}
             <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
               <SectionHeading
@@ -226,19 +239,30 @@ function TenantPortal() {
                 <ul className="divide-y divide-border">
                   {payments.map((payment) => (
                     <li key={payment.id} className="py-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium">
-                            {formatDate(payment.receivedOn, dateFormat)}
+                      {/* Tapping a payment opens the receipt — the artifact the
+                          tenant actually keeps and forwards. 44px target. */}
+                      <button
+                        type="button"
+                        onClick={() => setOpenReceipt(payment.id)}
+                        className="focus-ringed w-full rounded-md text-left"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium">
+                              {formatDate(payment.receivedOn, dateFormat)}
+                            </div>
+                            <div className="font-mono text-xs text-muted-foreground">
+                              {payment.reference}
+                            </div>
                           </div>
-                          <div className="font-mono text-xs text-muted-foreground">
-                            {payment.reference}
+                          <div className="tabular text-right text-sm font-semibold">
+                            {formatDecimal(payment.amount.amount, payment.amount.currency)}
+                            <span className="block text-xs font-normal text-muted-foreground">
+                              View receipt
+                            </span>
                           </div>
                         </div>
-                        <div className="tabular text-right text-sm font-semibold">
-                          {formatDecimal(payment.amount.amount, payment.amount.currency)}
-                        </div>
-                      </div>
+                      </button>
                       {payment.allocations.length > 0 ? (
                         <ul className="mt-1.5 space-y-0.5 pl-3">
                           {payment.allocations.map((allocation) => (
@@ -341,9 +365,18 @@ function TenantPortal() {
         ) : null}
       </QueryState>
 
+      <ReceiptDialog paymentId={openReceipt} onClose={() => setOpenReceipt(null)} />
+
       {tenancy ? (
         <ReportProblemDialog open={reporting} onOpenChange={setReporting} tenancyId={tenancy.id} />
       ) : null}
+
+      <HowToPayDialog
+        open={paying}
+        onOpenChange={setPaying}
+        organisation={organisation}
+        balances={balances}
+      />
     </AppShell>
   );
 }
@@ -529,6 +562,155 @@ function ReportProblemDialog({
             </DialogFooter>
           </>
         )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * A receipt, in a sheet.
+ *
+ * Fetched on open rather than with the payment list: a tenant with three years
+ * of history has no reason to download thirty receipts to look at one, and the
+ * receipt payload carries the organisation's branding and the full itemisation.
+ */
+function ReceiptDialog({ paymentId, onClose }: { paymentId: string | null; onClose: () => void }) {
+  const { data, isLoading, error } = useReceipt(paymentId ?? undefined);
+
+  return (
+    <Dialog open={paymentId !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md p-0">
+        <DialogHeader className="sr-only">
+          <DialogTitle>Your receipt</DialogTitle>
+        </DialogHeader>
+        {isLoading ? (
+          <div className="p-6">
+            <Skeleton className="h-64 w-full rounded-xl" />
+          </div>
+        ) : error ? (
+          <p role="alert" className="p-6 text-sm text-overdue">
+            {error.message}
+          </p>
+        ) : data ? (
+          // ReceiptCard, not Receipt — `Receipt` is the lucide icon imported
+          // above for the empty state, and using it here would silently render
+          // an icon instead of the receipt.
+          <ReceiptCard data={data} className="p-4" />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * HOW TO PAY.
+ *
+ * The app is the ledger, never the wallet. There is no card form here and there
+ * never will be: each organisation connects its own payment processor and funds
+ * settle directly to them. Pretending otherwise — a "Pay" button that appears to
+ * take money we never touch — would be the single most misleading thing this
+ * product could show a tenant.
+ *
+ * So this says what to do, in plain language, with the agent's own contact
+ * details and the exact figure. Most Nigerian rent arrives by transfer; the
+ * useful thing is the amount, who to send it to, and a reminder to keep the
+ * reference — not a payment form.
+ */
+function HowToPayDialog({
+  open,
+  onOpenChange,
+  organisation,
+  balances,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  organisation:
+    { name: string; support_email: string | null; support_phone: string | null } | null | undefined;
+  balances: Array<{ currency: "NGN" | "USD"; outstanding: string }>;
+}) {
+  const agent = organisation?.name ?? "your agent";
+  const owing = balances.filter((balance) => Number(balance.outstanding) > 0);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Paying {agent}</DialogTitle>
+          <DialogDescription>
+            Your money goes straight to {agent}. Rentroll never holds it.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {owing.length > 0 ? (
+            <div className="rounded-lg border border-border bg-surface p-4">
+              <p className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
+                Amount outstanding
+              </p>
+              {owing.map((balance) => (
+                <p
+                  key={balance.currency}
+                  className="tabular mt-1 font-display text-2xl font-semibold"
+                >
+                  {formatDecimal(balance.outstanding, balance.currency)}
+                </p>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm">You are up to date. Nothing is outstanding.</p>
+          )}
+
+          <ol className="list-decimal space-y-2 pl-5 text-sm">
+            <li>
+              Contact {agent} for their account details if you do not have them already. They are
+              the only people who should give you those.
+            </li>
+            <li>
+              Send the amount above by transfer, card, cash, USSD or POS — whichever they take.
+            </li>
+            <li>
+              <span className="font-medium">Keep the reference.</span> Send it to {agent} so they
+              can match your payment straight away. Your receipt appears on this screen once they
+              do.
+            </li>
+          </ol>
+
+          {organisation?.support_phone || organisation?.support_email ? (
+            <div className="rounded-lg border border-border p-4 text-sm">
+              <p className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
+                Reaching {agent}
+              </p>
+              {organisation.support_phone ? (
+                <a
+                  href={`tel:${organisation.support_phone}`}
+                  className="focus-ringed mt-1.5 block min-h-11 py-2 text-primary hover:underline"
+                >
+                  {organisation.support_phone}
+                </a>
+              ) : null}
+              {organisation.support_email ? (
+                <a
+                  href={`mailto:${organisation.support_email}`}
+                  className="focus-ringed block min-h-11 py-2 text-primary hover:underline"
+                >
+                  {organisation.support_email}
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Said plainly, because tenants are targeted by exactly this fraud. */}
+          <p className="text-xs text-muted-foreground">
+            Never send rent to account details that arrive by text or email without checking them by
+            phone first.
+          </p>
+        </div>
+
+        <DialogFooter>
+          <Button className="h-11 w-full" onClick={() => onOpenChange(false)}>
+            Got it
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

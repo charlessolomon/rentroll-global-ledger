@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, Info, Loader2, Plus, Trash2 } from "lucid
 import { AppShell } from "@/components/shell/AppShell";
 import { SectionHeading } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
+import { HelpTerm } from "@/components/kit/HelpTerm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -132,7 +133,7 @@ function NewTenancyWizard() {
   const { data: propertyDetail } = useProperty(state.propertyId || undefined);
   const units = propertyDetail?.units ?? [];
   const { data: partyData } = useParties();
-  const parties = (partyData?.parties ?? []) as Array<Record<string, unknown>>;
+  const parties = partyData?.parties ?? [];
 
   const quoteInput: QuoteInput | null = useMemo(() => {
     if (!state.unitId || !state.rent || !state.startDate || !state.endDate) return null;
@@ -157,7 +158,7 @@ function NewTenancyWizard() {
   const create = useCreateTenancy();
 
   const selectedUnit = units.find((unit) => unit.id === state.unitId);
-  const selectedParty = parties.find((party) => party["id"] === state.partyId);
+  const selectedParty = parties.find((party) => party.id === state.partyId);
   const currency = quote?.currency ?? selectedUnit?.marketRent.currency ?? "NGN";
 
   const activeFees = (quote?.fees ?? []).filter(
@@ -311,9 +312,9 @@ function NewTenancyWizard() {
                 </SelectTrigger>
                 <SelectContent>
                   {parties.map((party) => (
-                    <SelectItem key={party["id"] as string} value={party["id"] as string}>
-                      {party["name"] as string}
-                      {party["stage"] ? ` — ${String(party["stage"])}` : ""}
+                    <SelectItem key={party.id} value={party.id}>
+                      {party.name}
+                      {party.stage ? ` — ${party.stage}` : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -434,6 +435,11 @@ function NewTenancyWizard() {
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                                 {fee.label}
+                                {/* The fee stack is exactly where this vocabulary
+                                    first hits someone: caution deposit, agency
+                                    fee, stamp duty. helpKey has been carried on
+                                    ComputedFee all along. */}
+                                {fee.helpKey ? <HelpTerm termKey={fee.helpKey} /> : null}
                                 {fee.refundable ? <Pill tone="info">Refundable</Pill> : null}
                                 {fee.capped ? (
                                   <Pill tone="due">

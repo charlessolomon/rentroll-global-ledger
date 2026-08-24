@@ -5,6 +5,11 @@ import { AppShell } from "@/components/shell/AppShell";
 import { CurrencyStack } from "@/components/kit/Money";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
+import {
+  AllocationPanel,
+  allocationIsValid,
+  allocationPayload,
+} from "@/components/money/AllocationPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,6 +43,7 @@ import {
   useDashboard,
   useRecordPayment,
   useTenancies,
+  useTenancy,
   type ChargeRow,
 } from "@/lib/queries";
 import { useCan } from "@/lib/session-context";
@@ -233,6 +239,8 @@ function RecordPaymentDialog() {
   const [method, setMethod] = useState("transfer");
   const [reference, setReference] = useState("");
   const [receivedOn, setReceivedOn] = useState(() => new Date().toISOString().slice(0, 10));
+  /** Empty means "let the server fill oldest first". */
+  const [split, setSplit] = useState<Record<string, string>>({});
 
   const { data: tenancyData } = useTenancies();
   const recordPayment = useRecordPayment();
@@ -240,12 +248,18 @@ function RecordPaymentDialog() {
   const tenancies = tenancyData?.tenancies ?? [];
   const selected = tenancies.find((t) => t.id === tenancyId);
 
+  // The ledger for the chosen tenancy, so the split can be made against real
+  // charges rather than a total.
+  const { data: tenancyDetail } = useTenancy(tenancyId || undefined);
+  const openCharges = (tenancyDetail?.charges ?? []).filter((charge) => charge.status !== "paid");
+
   function reset() {
     setTenancyId("");
     setAmount("");
     setReference("");
     setMethod("transfer");
     setReceivedOn(new Date().toISOString().slice(0, 10));
+    setSplit({});
     recordPayment.reset();
   }
 
@@ -263,7 +277,12 @@ function RecordPaymentDialog() {
       receivedOn,
       method: method as "transfer",
       reference,
-      autoAllocate: true,
+      // An explicit split wins. With none, the server fills oldest first —
+      // the same rule the panel's own button applies, so the two can never
+      // disagree about what a payment covered.
+      ...(allocationPayload(split).length > 0
+        ? { allocations: allocationPayload(split) }
+        : { autoAllocate: true }),
     });
 
     setOpen(false);
@@ -366,10 +385,23 @@ function RecordPaymentDialog() {
             </div>
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            This will be applied to the oldest outstanding charges first. You can adjust the split
-            afterwards from the tenancy.
-          </p>
+          {/* THE SPLIT. Part payments are normal here, and where the money
+              lands decides what shows as overdue tomorrow and what the receipt
+              says it covered. */}
+          {selected && amount ? (
+            <AllocationPanel
+              charges={openCharges}
+              currency={selected.rent.currency}
+              paymentAmount={amount}
+              value={split}
+              onChange={setSplit}
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Choose a tenancy and enter an amount to split it across outstanding charges. Left
+              alone, it goes to the oldest first.
+            </p>
+          )}
 
           {recordPayment.error ? (
             <p role="alert" className="text-sm text-destructive">
@@ -380,7 +412,13 @@ function RecordPaymentDialog() {
           <DialogFooter>
             <Button
               type="submit"
-              disabled={!tenancyId || !amount || !reference || recordPayment.isPending}
+              disabled={
+                !tenancyId ||
+                !amount ||
+                !reference ||
+                !allocationIsValid(split, amount) ||
+                recordPayment.isPending
+              }
             >
               {recordPayment.isPending ? "Recording…" : "Record payment"}
             </Button>

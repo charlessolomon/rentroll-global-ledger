@@ -219,3 +219,47 @@ in it. No reference to family status, religion, nationality, or who the area
 "suits".`,
   },
 };
+
+/**
+ * Features that must return STRUCTURED data, not prose.
+ *
+ * Triage fills form fields the agent then overrules; the portfolio query fills
+ * removable filter chips. Parsing either out of a paragraph would be a regex
+ * against model output — which is exactly the kind of thing that works in
+ * testing and fails on the day someone asks the question slightly differently.
+ */
+export const SCHEMAS: Partial<Record<Feature, unknown>> = {
+  maintenance_triage: {
+    type: "object",
+    properties: {
+      category: { type: "string" },
+      urgency: { type: "string", enum: ["low", "normal", "high", "emergency"] },
+      trade: { type: "string" },
+      faultDescription: { type: "string" },
+    },
+    required: ["category", "urgency", "trade", "faultDescription"],
+    additionalProperties: false,
+  },
+  portfolio_query: {
+    type: "object",
+    properties: {
+      filters: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            field: { type: "string" },
+            operator: { type: "string" },
+            value: { type: "string" },
+            label: { type: "string" },
+          },
+          required: ["field", "operator", "value", "label"],
+          additionalProperties: false,
+        },
+      },
+      unsupported: { type: "array", items: { type: "string" } },
+    },
+    required: ["filters", "unsupported"],
+    additionalProperties: false,
+  },
+};

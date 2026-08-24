@@ -1,6 +1,6 @@
 import Anthropic from "npm:@anthropic-ai/sdk@^0.70.0";
 import { createClient } from "npm:@supabase/supabase-js@^2.49.4";
-import { FEATURE_TOGGLE, PROMPTS, PROMPT_VERSION, type Feature } from "./prompts.ts";
+import { FEATURE_TOGGLE, PROMPTS, PROMPT_VERSION, SCHEMAS, type Feature } from "./prompts.ts";
 
 /**
  * THE AI FEATURES.
@@ -157,13 +157,21 @@ Deno.serve(async (request) => {
 
   let output: string;
   let stopReason: string | null = null;
+  let structured: unknown = null;
 
   try {
     const response = await anthropic.beta.messages.create({
       model: MODEL,
       max_tokens: spec.maxTokens,
       system: spec.system,
-      output_config: { effort: spec.effort },
+      output_config: {
+        effort: spec.effort,
+        // Structured features get a schema so the caller receives fields rather
+        // than prose it would otherwise have to parse.
+        ...(SCHEMAS[body.feature]
+          ? { format: { type: "json_schema", schema: SCHEMAS[body.feature] } }
+          : {}),
+      },
       // Claude Opus 5's safety classifiers can decline a request outright. A
       // benign one occasionally trips them, and this routes such a request to
       // Anthropic's recommended fallback by refusal category rather than
@@ -199,6 +207,17 @@ Deno.serve(async (request) => {
 
     if (!output) {
       return fail("unavailable", "The model returned nothing. Try again.", 502);
+    }
+
+    // A schema'd feature returns JSON. Parse it here so every caller gets the
+    // same shape, and fail loudly rather than handing back a string that looks
+    // like an answer but is not one.
+    if (SCHEMAS[body.feature]) {
+      try {
+        structured = JSON.parse(output);
+      } catch {
+        return fail("unavailable", "The model did not return the expected fields.", 502);
+      }
     }
   } catch (error) {
     // Typed exceptions, most specific first — a rate limit is worth retrying
@@ -250,6 +269,8 @@ Deno.serve(async (request) => {
     model: MODEL,
     promptVersion: PROMPT_VERSION,
     output,
+    /** Present only for schema'd features (triage, portfolio query). */
+    structured,
     stopReason,
     /** Always true. Every output here is a draft a person edits and sends. */
     aiDrafted: true,

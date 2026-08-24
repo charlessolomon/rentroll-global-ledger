@@ -31,11 +31,18 @@ import {
 import {
   useAssignVendor,
   useJurisdiction,
+  useMaintenanceTriage,
+  useNotifications,
   useSignedMedia,
   useVendors,
   useWorkOrder,
   useWorkOrderStatus,
 } from "@/lib/queries";
+import { AiDraft } from "@/components/ai/AiDraft";
+import { CostPanel } from "@/components/operations/CostPanel";
+import { ExpenseDialog } from "@/components/accounting/ExpenseDialog";
+import { RecordThreads } from "@/components/messages/RecordThreads";
+import { NotificationLog } from "@/components/kit/NotificationLog";
 import { formatDate } from "@/lib/portfolio";
 import { toMoney } from "@/lib/money";
 import { useCan } from "@/lib/session-context";
@@ -63,6 +70,8 @@ export const Route = createFileRoute("/app/maintenance/$workOrderId")({
 function WorkOrderDetail() {
   const { workOrderId } = Route.useParams();
   const canClose = useCan("workorder.close");
+  const canUseAi = useCan("ai.use");
+  const triage = useMaintenanceTriage();
 
   const { data, isLoading, error, refetch } = useWorkOrder(workOrderId);
   const workOrder = data?.workOrder;
@@ -73,6 +82,7 @@ function WorkOrderDetail() {
 
   const [closing, setClosing] = useState(false);
   const [assigning, setAssigning] = useState(false);
+  const [recordingExpense, setRecordingExpense] = useState(false);
 
   const photos = (workOrder?.photos ?? [])
     .map((path) => resolve(path))
@@ -149,6 +159,46 @@ function WorkOrderDetail() {
                 ) : null}
               </div>
 
+              {/* TRIAGE. Suggests a category, urgency, trade and a fault
+                  description a vendor can act on. It writes nothing to the job
+                  — every field lands in an editable control the agent overrules
+                  if it is wrong, because a model re-grading a job to emergency
+                  and dispatching a vendor would be a model spending money. */}
+              {canUseAi ? (
+                <AiDraft
+                  title="Triage this job"
+                  description="Reads the report and the photographs, and suggests where to send it."
+                  generateLabel="Suggest a triage"
+                  output={triage.data?.output}
+                  isPending={triage.isPending}
+                  error={triage.error}
+                  onGenerate={() => triage.mutate({ workOrderId })}
+                  rows={5}
+                  meta={
+                    triage.data ? (
+                      <dl className="flex flex-wrap gap-4 text-sm">
+                        <div>
+                          <dt className="text-xs text-muted-foreground">Category</dt>
+                          <dd className="font-medium">{triage.data.category}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">Urgency</dt>
+                          <dd>
+                            <Pill tone={WO_URGENCY[triage.data.urgency]?.tone ?? "muted"}>
+                              {WO_URGENCY[triage.data.urgency]?.label ?? triage.data.urgency}
+                            </Pill>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">Trade needed</dt>
+                          <dd className="font-medium">{triage.data.trade}</dd>
+                        </div>
+                      </dl>
+                    ) : null
+                  }
+                />
+              ) : null}
+
               {photos.length > 0 ? (
                 <div>
                   <SectionHeading
@@ -208,20 +258,26 @@ function WorkOrderDetail() {
             </div>
 
             <aside className="space-y-4">
-              <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
-                <h3 className="font-display text-sm font-semibold">Cost</h3>
-                <div className="mt-2 text-2xl">
-                  {workOrder.cost ? (
-                    <MoneyText value={toMoney(workOrder.cost)} />
-                  ) : (
-                    <span className="text-muted-foreground">Not costed</span>
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Recorded in the currency the vendor was paid in, then billed to the owner
-                  statement.
-                </p>
-              </div>
+              <RecordThreads
+                kind="work_order"
+                subjectId={workOrderId}
+                defaultSubject={workOrder.title}
+                description="The vendor and whoever reported it are added for you."
+              />
+
+              <NotificationLog
+                subjectType="WorkOrder"
+                subjectId={workOrderId}
+                title="What we sent about this job"
+              />
+
+              <CostPanel
+                workOrderId={workOrderId}
+                cost={workOrder.cost}
+                fallbackCurrency={jurisdiction?.currency ?? "NGN"}
+                expenseCount={workOrder.expenseCount}
+                onAddExpense={() => setRecordingExpense(true)}
+              />
 
               <div className="rounded-xl border border-border bg-card p-5 shadow-plate">
                 <h3 className="font-display text-sm font-semibold">Vendor</h3>
@@ -322,6 +378,14 @@ function WorkOrderDetail() {
             onOpenChange={setAssigning}
             workOrderId={workOrder.id}
             currentVendorId={workOrder.vendor?.id ?? null}
+          />
+          {/* Raised from the job, so the expense carries the work order and the
+              two figures stay in step by construction. */}
+          <ExpenseDialog
+            open={recordingExpense}
+            onOpenChange={setRecordingExpense}
+            defaultPropertyId={workOrder.propertyId}
+            workOrderId={workOrder.id}
           />
         </>
       ) : null}
@@ -458,7 +522,7 @@ function AssignVendorDialog({
   currentVendorId: string | null;
 }) {
   const { data } = useVendors();
-  const vendors = (data?.vendors ?? []) as Array<Record<string, unknown>>;
+  const vendors = data?.vendors ?? [];
   const [vendorId, setVendorId] = useState(currentVendorId ?? "");
   const mutation = useAssignVendor();
 
@@ -478,8 +542,8 @@ function AssignVendorDialog({
           </SelectTrigger>
           <SelectContent>
             {vendors.map((vendor) => (
-              <SelectItem key={vendor["id"] as string} value={vendor["id"] as string}>
-                {vendor["name"] as string} — {vendor["trade"] as string}
+              <SelectItem key={vendor.id} value={vendor.id}>
+                {vendor.name} — {vendor.trade}
               </SelectItem>
             ))}
           </SelectContent>

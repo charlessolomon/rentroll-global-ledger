@@ -12,7 +12,10 @@ export function EmptyState({
   title: string;
   body?: string;
   action?: ReactNode;
-  className?: string;
+  // Explicit `| undefined` because the project compiles with
+  // exactOptionalPropertyTypes: a caller forwarding its own optional className
+  // is passing `string | undefined`, which a bare `className?: string` rejects.
+  className?: string | undefined;
 }) {
   return (
     <div

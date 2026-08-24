@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tan
 import { apiFetch, ApiError } from "@/lib/api-client";
 import { useSession } from "@/lib/session-context";
 import type { RentTimelineSegment } from "@/components/kit/RentTimeline";
+import type { ReceiptData } from "@/components/kit/Receipt";
 import { signMedia } from "@/lib/uploads";
 
 /**
@@ -174,6 +175,8 @@ export interface DashboardPayload {
     properties: number;
     units: number;
     occupied: number;
+    tenancies: number;
+    payments: number;
   };
 }
 
@@ -311,9 +314,33 @@ export function useCharges(status?: "due" | "part_paid" | "paid" | "overdue") {
   );
 }
 
+/**
+ * ONE PERSON RECORD THROUGHOUT.
+ *
+ * An applicant, a prospect, a tenant, an owner and a vendor are all this row —
+ * `stage` advances, the record does not get duplicated. Which is why the
+ * counts come back with it: someone who rents one flat and owns another is one
+ * person with two relationships, and a directory that showed them twice would
+ * be describing a data model this product deliberately does not have.
+ */
+export interface PartySummary {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  avatarUrl: string | null;
+  stage: PartyStage;
+  country: "NG" | "US" | null;
+  reportingCurrency: "NGN" | "USD" | null;
+  employer: string | null;
+  monthlyIncome: Money | null;
+  tenancyCount: number;
+  ownershipCount: number;
+}
+
 export function useParties(stage?: string) {
   const { session } = useSession();
-  return useOrgQuery<{ parties: Array<Record<string, unknown>> }>(
+  return useOrgQuery<{ parties: PartySummary[] }>(
     queryKeys.parties(session?.organisationId ?? "", stage),
     (orgId) => `/v1/organisations/${orgId}/parties${stage ? `?stage=${stage}` : ""}`,
   );
@@ -488,6 +515,24 @@ export interface RecordPaymentInput {
   note?: string;
   allocations?: Array<{ chargeId: string; amount: string }>;
   autoAllocate?: boolean;
+}
+
+/**
+ * One payment's receipt.
+ *
+ * A tenant may fetch their own, so this is deliberately not gated on a staff
+ * permission — RLS decides whose payments these are. Cached for a long time
+ * because a receipt is immutable once written: the only thing that changes is
+ * whether it was later voided, and that invalidates the organisation subtree
+ * anyway.
+ */
+export function useReceipt(paymentId: string | undefined) {
+  const { session } = useSession();
+  return useOrgQuery<ReceiptData>(
+    ["org", session?.organisationId ?? "", "receipt", paymentId ?? ""],
+    (orgId) => `/v1/organisations/${orgId}/payments/${paymentId}/receipt`,
+    { enabled: Boolean(paymentId), staleTime: 5 * 60_000 },
+  );
 }
 
 export function useRecordPayment() {
@@ -1021,6 +1066,11 @@ export interface WorkOrderDetail {
   photos: string[];
   vendor: VendorRef | null;
   reportedByName: string | null;
+  /**
+   * Expenses filed against this job. Non-zero means the cost shown is derived
+   * from them rather than typed in, and editing it by hand is refused.
+   */
+  expenseCount: number;
 }
 
 export interface WorkOrderEvent {
@@ -1045,9 +1095,31 @@ export function useWorkOrder(workOrderId: string | undefined) {
   );
 }
 
+/**
+ * A tradesperson.
+ *
+ * `jobsCompleted` and `openJobs` are derived from work orders rather than
+ * stored: a counter would drift the first time a job was reopened, and the
+ * number an agency uses to decide who to call next has to be true.
+ */
+export interface VendorRow {
+  id: string;
+  name: string;
+  trade: string;
+  phone: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+  active: boolean;
+  /** Paired — a rate with no currency is meaningless, so both or neither. */
+  rate: Money | null;
+  rateUnit: string | null;
+  jobsCompleted: number;
+  openJobs: number;
+}
+
 export function useVendors() {
   const { session } = useSession();
-  return useOrgQuery<{ vendors: Array<Record<string, unknown>> }>(
+  return useOrgQuery<{ vendors: VendorRow[] }>(
     opsKeys.vendors(session?.organisationId ?? ""),
     (orgId) => `/v1/organisations/${orgId}/vendors`,
   );
@@ -1145,6 +1217,2006 @@ export function useApplicationDecision() {
       }),
     onSuccess: () => {
       // Approving advances the party's stage, so people lists change too.
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+// --------------------------------------------------------------- AI
+
+/**
+ * AI FEATURES.
+ *
+ * Every one of these is a POST to the API. Nothing in the browser calls a
+ * model, holds a key, or decides whether a feature is switched on â€” the service
+ * reads `ai_settings` and refuses, so a 403 here is the organisation's own
+ * setting speaking and should be shown as such rather than retried.
+ *
+ * Each response carries a `draftId`. Hold onto it: sending the text later ties
+ * the message back to the draft it came from and records whether a person
+ * edited it first, which is the whole point of the log.
+ */
+
+export interface AiDraftResponse {
+  draftId: string;
+  output: string;
+  model: string;
+  aiDrafted: true;
+}
+
+export type AiTone = "friendly" | "firm" | "final";
+export type AiLanguage = "english" | "pidgin";
+export type MessageChannel = "in_app" | "email" | "sms" | "whatsapp";
+
+export interface DraftMessageInput {
+  tenancyId: string;
+  tone: AiTone;
+  language: AiLanguage;
+  channel: "email" | "sms" | "whatsapp";
+}
+
+/**
+ * A mutation rather than a query, deliberately.
+ *
+ * Generating is an ACT â€” it is logged, it is attributable, and "regenerate"
+ * must mean regenerate. A cached query would hand back the previous draft after
+ * the agent changed the tone, which is the one thing this control must not do.
+ */
+export function useDraftMessage() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<AiDraftResponse, ApiError, DraftMessageInput>({
+    mutationFn: (input) =>
+      apiFetch(`/v1/organisations/${orgId}/ai/draft-message`, { method: "POST", body: input }),
+  });
+}
+
+export interface ApplicationSummaryResponse extends AiDraftResponse {
+  /** Rendered beneath the summary, always. It comes from the server so that no
+   *  screen can show the prose without the line that qualifies it. */
+  disclaimer: string;
+}
+
+export function useApplicationSummary() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<ApplicationSummaryResponse, ApiError, { applicationId: string }>({
+    mutationFn: (input) =>
+      apiFetch(`/v1/organisations/${orgId}/ai/application-summary`, {
+        method: "POST",
+        body: input,
+      }),
+  });
+}
+
+export interface TriageResponse extends AiDraftResponse {
+  category: string;
+  urgency: "low" | "normal" | "high" | "emergency";
+  trade: string;
+}
+
+export function useMaintenanceTriage() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<TriageResponse, ApiError, { workOrderId: string }>({
+    mutationFn: (input) =>
+      apiFetch(`/v1/organisations/${orgId}/ai/maintenance-triage`, { method: "POST", body: input }),
+  });
+}
+
+export function useExplainClause() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<AiDraftResponse, ApiError, { clause: string; documentId?: string }>({
+    mutationFn: (input) =>
+      apiFetch(`/v1/organisations/${orgId}/ai/explain-clause`, { method: "POST", body: input }),
+  });
+}
+
+export function useStatementNotes() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<AiDraftResponse, ApiError, { statementId: string }>({
+    mutationFn: (input) =>
+      apiFetch(`/v1/organisations/${orgId}/ai/statement-notes`, { method: "POST", body: input }),
+  });
+}
+
+export function useListingDescription() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<AiDraftResponse, ApiError, { unitId: string }>({
+    mutationFn: (input) =>
+      apiFetch(`/v1/organisations/${orgId}/ai/listing-description`, {
+        method: "POST",
+        body: input,
+      }),
+  });
+}
+
+export interface PortfolioFilter {
+  field: string;
+  label: string;
+  value: string | number | boolean;
+}
+
+export interface PortfolioQueryResult {
+  filters: PortfolioFilter[];
+  explanation: string;
+  rows: Array<{
+    id: string;
+    tenantName: string;
+    propertyName: string;
+    unitLabel: string | null;
+    rent: Money;
+    rentCycle: "annual" | "biannual" | "quarterly" | "monthly";
+    startDate: string;
+    endDate: string;
+    status: string;
+    daysRemaining: number;
+    outstanding: Money;
+  }>;
+  truncated: boolean;
+}
+
+/**
+ * Ask the portfolio a question.
+ *
+ * Two shapes of call, one endpoint: a `question` on the first ask, and the
+ * `filters` array on every subsequent narrowing. Sending the filters back is
+ * what makes removing a chip actually remove that condition, rather than
+ * re-parsing the original sentence and putting it straight back.
+ */
+export function usePortfolioQuery() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    PortfolioQueryResult,
+    ApiError,
+    { question?: string; filters?: PortfolioFilter[] }
+  >({
+    mutationFn: (input) =>
+      apiFetch(`/v1/organisations/${orgId}/ai/portfolio-query`, { method: "POST", body: input }),
+  });
+}
+
+export interface AiDraftLogEntry {
+  id: string;
+  feature: string;
+  subjectType: string | null;
+  subjectId: string | null;
+  model: string;
+  output: string;
+  editedBeforeSend: boolean;
+  sentAt: string | null;
+  createdAt: string;
+  createdByName: string | null;
+  sentByName: string | null;
+}
+
+export function useAiDrafts(filter?: {
+  feature?: string;
+  subjectType?: string;
+  subjectId?: string;
+}) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const query = new URLSearchParams();
+  if (filter?.feature) query.set("feature", filter.feature);
+  if (filter?.subjectType) query.set("subjectType", filter.subjectType);
+  if (filter?.subjectId) query.set("subjectId", filter.subjectId);
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+
+  return useOrgQuery<{ drafts: AiDraftLogEntry[] }>(
+    ["org", orgId, "ai-drafts", suffix],
+    (id) => `/v1/organisations/${id}/ai/drafts${suffix}`,
+  );
+}
+
+/** Records that a draft was sent, and whether it was edited on the way out. */
+export function useMarkDraftSent() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, { draftId: string; edited: boolean }>({
+    mutationFn: ({ draftId, edited }) =>
+      apiFetch(`/v1/organisations/${orgId}/ai/drafts/${draftId}/sent`, {
+        method: "POST",
+        body: { edited },
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "ai-drafts"] });
+    },
+  });
+}
+
+// --------------------------------------------------------------- messaging
+
+export const messageKeys = {
+  conversations: (orgId: string, filter: string) =>
+    ["org", orgId, "conversations", filter] as const,
+  conversation: (orgId: string, id: string) => ["org", orgId, "conversation", id] as const,
+};
+
+export type ConversationKind =
+  "tenancy" | "application" | "work_order" | "owner" | "property" | "general";
+
+export interface ConversationParticipant {
+  id: string;
+  role: "staff" | "tenant" | "owner" | "applicant" | "vendor";
+  name: string | null;
+  avatarUrl: string | null;
+  email?: string | null;
+  phone?: string | null;
+  lastReadAt?: string | null;
+  muted?: boolean;
+  isStaff?: boolean;
+}
+
+export interface ConversationSummary {
+  id: string;
+  kind: ConversationKind;
+  subject: string;
+  status: "open" | "closed";
+  propertyId: string | null;
+  propertyName: string | null;
+  unitLabel: string | null;
+  tenancyId: string | null;
+  applicationId: string | null;
+  workOrderId: string | null;
+  lastMessageAt: string | null;
+  lastMessagePreview: string | null;
+  messageCount: number;
+  unreadCount: number;
+  participants: ConversationParticipant[];
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  body: string;
+  channel: MessageChannel;
+  systemNote: boolean;
+  attachmentPaths: string[];
+  createdAt: string;
+  authorName: string | null;
+  authorAvatarUrl: string | null;
+  authorIsStaff: boolean;
+  fromAiDraft: boolean;
+  aiDraftEdited: boolean | null;
+  mine: boolean;
+}
+
+export interface ConversationFilter {
+  status?: "open" | "closed" | "all";
+  kind?: ConversationKind;
+  tenancyId?: string;
+  workOrderId?: string;
+  applicationId?: string;
+  propertyId?: string;
+}
+
+export function useConversations(filter: ConversationFilter = {}) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  const query = new URLSearchParams();
+  query.set("status", filter.status ?? "open");
+  if (filter.kind) query.set("kind", filter.kind);
+  if (filter.tenancyId) query.set("tenancyId", filter.tenancyId);
+  if (filter.workOrderId) query.set("workOrderId", filter.workOrderId);
+  if (filter.applicationId) query.set("applicationId", filter.applicationId);
+  if (filter.propertyId) query.set("propertyId", filter.propertyId);
+  const suffix = `?${query.toString()}`;
+
+  return useOrgQuery<{ conversations: ConversationSummary[] }>(
+    messageKeys.conversations(orgId, suffix),
+    (id) => `/v1/organisations/${id}/conversations${suffix}`,
+    // An inbox that only updates on a hard refresh is an inbox nobody trusts.
+    { staleTime: 15_000 },
+  );
+}
+
+export interface ConversationDetail {
+  conversation: ConversationSummary & {
+    workOrderReference: string | null;
+    viewerIsParticipant: boolean;
+  };
+  messages: ChatMessage[];
+  participants: ConversationParticipant[];
+}
+
+export function useConversation(conversationId: string | undefined) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<ConversationDetail>(
+    messageKeys.conversation(orgId, conversationId ?? ""),
+    (id) => `/v1/organisations/${id}/conversations/${conversationId}`,
+    { enabled: Boolean(conversationId), staleTime: 10_000 },
+  );
+}
+
+export interface SendMessageInput {
+  conversationId: string;
+  body: string;
+  channel?: MessageChannel;
+  aiDraftId?: string;
+  aiDraftEdited?: boolean;
+  attachmentPaths?: string[];
+}
+
+export function useSendMessage() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, SendMessageInput>({
+    mutationFn: ({ conversationId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/conversations/${conversationId}/messages`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: messageKeys.conversation(orgId, variables.conversationId),
+      });
+      // The inbox preview and the unread badges both change.
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "conversations"] });
+    },
+  });
+}
+
+export interface StartConversationInput {
+  subject: string;
+  kind?: ConversationKind;
+  tenancyId?: string;
+  applicationId?: string;
+  workOrderId?: string;
+  propertyId?: string;
+  partyIds?: string[];
+  userIds?: string[];
+  body?: string;
+  channel?: MessageChannel;
+  aiDraftId?: string;
+}
+
+export function useStartConversation() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, StartConversationInput>({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/conversations`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "conversations"] });
+    },
+  });
+}
+
+export function useMarkConversationRead() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ ok: true }, ApiError, { conversationId: string }>({
+    mutationFn: ({ conversationId }) =>
+      apiFetch(`/v1/organisations/${orgId}/conversations/${conversationId}/read`, {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "conversations"] });
+    },
+  });
+}
+
+export function useSetConversationStatus() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { conversationId: string; status: "open" | "closed" }
+  >({
+    mutationFn: ({ conversationId, status }) =>
+      apiFetch(`/v1/organisations/${orgId}/conversations/${conversationId}`, {
+        method: "PATCH",
+        body: { status },
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: messageKeys.conversation(orgId, variables.conversationId),
+      });
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "conversations"] });
+    },
+  });
+}
+
+// --------------------------------------------------------------- documents
+
+export const documentKeys = {
+  templates: (orgId: string, filter: string) => ["org", orgId, "doc-templates", filter] as const,
+  documents: (orgId: string, filter: string) => ["org", orgId, "documents", filter] as const,
+  document: (orgId: string, id: string) => ["org", orgId, "document", id] as const,
+};
+
+/**
+ * A blank in a template.
+ *
+ * `source` decides whether the agent is asked at all. "record" values resolve
+ * from the tenancy or property and are shown read-only; "entry" values are the
+ * ones only a person knows — the inventory, who buys the generator diesel, a
+ * negotiated break clause. Asking an agent to retype the rent the system
+ * already holds is how a document ends up disagreeing with its own ledger.
+ */
+export interface TemplateField {
+  key: string;
+  label: string;
+  type: "text" | "textarea" | "date" | "money" | "number" | "select" | "checkbox";
+  required: boolean;
+  source: "entry" | "record";
+  help?: string;
+  placeholder?: string;
+  options?: string[];
+}
+
+/**
+ * A clause needing its own initials, matched to a {{initial:key}} marker.
+ *
+ * Not the same thing as a signature. The signature at the end says "I agree to
+ * this document"; initials beside a clause say "I read THIS clause and accepted
+ * it", which is what a dispute about that clause actually turns on.
+ */
+export interface InitialBlock {
+  key: string;
+  label: string;
+  help?: string;
+}
+
+export interface SignerRole {
+  key: string;
+  label: string;
+  /** False for a witness: they attest to the signing, not to the terms. */
+  initials: boolean;
+}
+
+export interface DocumentTemplate {
+  id: string;
+  jurisdictionCode: string;
+  jurisdictionLabel: string | null;
+  documentType: string;
+  name: string;
+  description: string | null;
+  body: string;
+  variables: string[];
+  fields: TemplateField[];
+  initialBlocks: InitialBlock[];
+  signerRoles: SignerRole[];
+  version: number;
+  isOverride: boolean;
+  /** Resolved from the jurisdiction. A template can never grant itself this. */
+  eSignable: boolean;
+}
+
+export interface DocumentSignature {
+  id: string;
+  signerName: string;
+  signerEmail: string | null;
+  signerRole: string | null;
+  signedAt: string | null;
+  /** As adopted at signing, uppercased. Null until they sign. */
+  initials: string | null;
+  method: "typed" | "drawn" | null;
+  /** Which clauses they initialled, each with its own timestamp. */
+  initialled: Array<{ key: string; at: string }>;
+  reminderCount: number;
+  lastReminderAt: string | null;
+}
+
+export interface DocumentRow {
+  id: string;
+  documentType: string;
+  title: string;
+  storagePath: string | null;
+  eSignable: boolean;
+  signedAt: string | null;
+  executedCopyStoragePath: string | null;
+  createdAt: string;
+  createdByName: string | null;
+  templateName: string | null;
+  tenancyId: string | null;
+  propertyId: string | null;
+  applicationId: string | null;
+  signatures: DocumentSignature[];
+  signedCount: number;
+  outstandingCount: number;
+}
+
+export function useDocumentTemplates(filter?: { jurisdiction?: string; documentType?: string }) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const query = new URLSearchParams();
+  if (filter?.jurisdiction) query.set("jurisdiction", filter.jurisdiction);
+  if (filter?.documentType) query.set("documentType", filter.documentType);
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+
+  return useOrgQuery<{ templates: DocumentTemplate[] }>(
+    documentKeys.templates(orgId, suffix),
+    (id) => `/v1/organisations/${id}/document-templates${suffix}`,
+    { staleTime: 60_000 },
+  );
+}
+
+export function useDocuments(filter: {
+  tenancyId?: string;
+  propertyId?: string;
+  applicationId?: string;
+}) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const query = new URLSearchParams();
+  if (filter.tenancyId) query.set("tenancyId", filter.tenancyId);
+  if (filter.propertyId) query.set("propertyId", filter.propertyId);
+  if (filter.applicationId) query.set("applicationId", filter.applicationId);
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+
+  return useOrgQuery<{ documents: DocumentRow[] }>(
+    documentKeys.documents(orgId, suffix),
+    (id) => `/v1/organisations/${id}/documents${suffix}`,
+    { enabled: query.size > 0 },
+  );
+}
+
+export interface DocumentDetail extends DocumentRow {
+  renderedBody: string | null;
+  fieldValues: Record<string, string>;
+  fields: TemplateField[];
+  initialBlocks: InitialBlock[];
+  signerRoles: SignerRole[];
+  /** The caller's own signature slot, or null if they have none. */
+  viewerSignatureId: string | null;
+  /**
+   * False when somebody signed text that has since changed. The API refuses to
+   * edit a signed document, so this should never be false — which is exactly
+   * why it is worth surfacing rather than assuming.
+   */
+  signaturesIntact: boolean;
+}
+
+export function useDocument(documentId: string | undefined) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{ document: DocumentDetail }>(
+    documentKeys.document(orgId, documentId ?? ""),
+    (id) => `/v1/organisations/${id}/documents/${documentId}`,
+    { enabled: Boolean(documentId) },
+  );
+}
+
+export function useDraftDocument() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; eSignable: boolean; renderedBody: string },
+    ApiError,
+    {
+      templateId: string;
+      title?: string;
+      tenancyId?: string;
+      propertyId?: string;
+      applicationId?: string;
+      /** Answers to the template's own fields, keyed by field key. */
+      fieldValues?: Record<string, string>;
+      /** Clause-level edits made by hand, which win over everything. */
+      overrides?: Record<string, string>;
+    }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/documents`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "documents"] });
+    },
+  });
+}
+
+export function useRequestSignatures() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { requested: number },
+    ApiError,
+    {
+      documentId: string;
+      signers: Array<{
+        name: string;
+        email?: string;
+        partyId?: string;
+        userId?: string;
+        /** Matches a key in the template's signerRoles. */
+        role?: string;
+      }>;
+    }
+  >({
+    mutationFn: ({ documentId, signers }) =>
+      apiFetch(`/v1/organisations/${orgId}/documents/${documentId}/signature-requests`, {
+        method: "POST",
+        body: { signers },
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useSignDocument() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; documentComplete: boolean; signedAt: string },
+    ApiError,
+    {
+      documentId: string;
+      signatureId: string;
+      typedName: string;
+      /** Their adopted initials, as applied to each initial block. */
+      initials: string;
+      method?: "typed" | "drawn";
+      /** Storage path of the drawn signature. Required when method is drawn. */
+      signatureImagePath?: string;
+      consentTextVersion?: string;
+    }
+  >({
+    mutationFn: ({ documentId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/documents/${documentId}/sign`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: documentKeys.document(orgId, variables.documentId),
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+/**
+ * Initials one clause.
+ *
+ * Its own call, per block, deliberately. Every initial carries its own
+ * timestamp, and collecting them all in a single action at the end would
+ * evidence nothing about whether the clauses were read — which is the entire
+ * reason initials exist separately from a signature.
+ */
+export function useInitialBlock() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { initialled: Array<{ key: string; at: string }> },
+    ApiError,
+    { documentId: string; signatureId: string; blockKey: string }
+  >({
+    mutationFn: ({ documentId, signatureId, blockKey }) =>
+      apiFetch(`/v1/organisations/${orgId}/documents/${documentId}/initial`, {
+        method: "POST",
+        body: { signatureId, blockKey },
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: documentKeys.document(orgId, variables.documentId),
+      });
+    },
+  });
+}
+
+/**
+ * Revises a draft.
+ *
+ * Sending `fieldValues` RE-RENDERS the body from the template. That is why the
+ * answers are stored as data rather than only baked into prose: correcting one
+ * figure must never mean retyping an agreement.
+ */
+export function useUpdateDocument() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    {
+      documentId: string;
+      title?: string;
+      renderedBody?: string;
+      fieldValues?: Record<string, string>;
+    }
+  >({
+    mutationFn: ({ documentId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/documents/${documentId}`, {
+        method: "PATCH",
+        body,
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: documentKeys.document(orgId, variables.documentId),
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useRemindSignatory() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { reminderCount: number },
+    ApiError,
+    { documentId: string; signatureId: string }
+  >({
+    mutationFn: ({ documentId, signatureId }) =>
+      apiFetch(
+        `/v1/organisations/${orgId}/documents/${documentId}/signatures/${signatureId}/remind`,
+        { method: "POST" },
+      ),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+/** The wet-ink path's other half: the scanned executed copy. */
+export function useUploadExecutedCopy() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { documentId: string; storagePath: string; signedOn?: string }
+  >({
+    mutationFn: ({ documentId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/documents/${documentId}/executed-copy`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useSaveDocumentTemplate() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; version: number },
+    ApiError,
+    {
+      id?: string;
+      jurisdictionCode: string;
+      documentType: string;
+      name: string;
+      body: string;
+      variables?: string[];
+    }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/document-templates`, { method: "PUT", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "doc-templates"] });
+    },
+  });
+}
+
+// --------------------------------------------------------------- inspections
+
+export const inspectionKeys = {
+  list: (orgId: string, filter: string) => ["org", orgId, "inspections", filter] as const,
+  detail: (orgId: string, id: string) => ["org", orgId, "inspection", id] as const,
+  catalogue: () => ["reference", "inspection-checklists"] as const,
+};
+
+export interface ChecklistItem {
+  key: string;
+  label: string;
+  ok: boolean | null;
+  photoPath: string | null;
+  note: string | null;
+}
+
+export interface InspectionRow {
+  id: string;
+  kind: string;
+  kindLabel: string;
+  scheduledFor: string | null;
+  completedAt: string | null;
+  note: string | null;
+  propertyId: string;
+  propertyName: string;
+  unitId: string | null;
+  unitLabel: string | null;
+  tenancyId: string | null;
+  tenantName?: string | null;
+  inspectorName: string | null;
+  checklist: ChecklistItem[];
+  itemCount: number;
+  answeredCount: number;
+  failedCount: number;
+}
+
+export function useInspectionCatalogue() {
+  return useQuery<
+    {
+      checklists: Array<{
+        kind: string;
+        label: string;
+        items: Array<{ key: string; label: string }>;
+      }>;
+    },
+    ApiError
+  >({
+    queryKey: inspectionKeys.catalogue(),
+    queryFn: () => apiFetch("/v1/reference/inspection-checklists"),
+    staleTime: 60 * 60 * 1000,
+  });
+}
+
+export function useInspections(
+  filter: {
+    propertyId?: string;
+    tenancyId?: string;
+    unitId?: string;
+    status?: "open" | "completed" | "all";
+  } = {},
+) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const query = new URLSearchParams();
+  query.set("status", filter.status ?? "all");
+  if (filter.propertyId) query.set("propertyId", filter.propertyId);
+  if (filter.tenancyId) query.set("tenancyId", filter.tenancyId);
+  if (filter.unitId) query.set("unitId", filter.unitId);
+  const suffix = `?${query.toString()}`;
+
+  return useOrgQuery<{ inspections: InspectionRow[] }>(
+    inspectionKeys.list(orgId, suffix),
+    (id) => `/v1/organisations/${id}/inspections${suffix}`,
+  );
+}
+
+export function useInspection(inspectionId: string | undefined) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{ inspection: InspectionRow }>(
+    inspectionKeys.detail(orgId, inspectionId ?? ""),
+    (id) => `/v1/organisations/${id}/inspections/${inspectionId}`,
+    { enabled: Boolean(inspectionId) },
+  );
+}
+
+export function useStartInspection() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    {
+      kind: string;
+      propertyId: string;
+      unitId?: string;
+      tenancyId?: string;
+      scheduledFor?: string;
+      checklist?: ChecklistItem[];
+    }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/inspections`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inspections"] });
+    },
+  });
+}
+
+/**
+ * Saves one checklist item.
+ *
+ * Item by item on purpose: this is filled in on a phone, in a stairwell, on a
+ * connection that drops. A form that only persists on submit is a form that
+ * gets abandoned halfway and re-done.
+ */
+export function useUpdateInspection() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; checklist: ChecklistItem[] },
+    ApiError,
+    {
+      inspectionId: string;
+      item?: Partial<ChecklistItem> & { key: string };
+      checklist?: ChecklistItem[];
+      note?: string;
+    }
+  >({
+    mutationFn: ({ inspectionId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/inspections/${inspectionId}`, {
+        method: "PATCH",
+        body,
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: inspectionKeys.detail(orgId, variables.inspectionId),
+      });
+    },
+  });
+}
+
+export function useCompleteInspection() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; completedAt: string },
+    ApiError,
+    { inspectionId: string; note?: string }
+  >({
+    mutationFn: ({ inspectionId, note }) =>
+      apiFetch(`/v1/organisations/${orgId}/inspections/${inspectionId}/complete`, {
+        method: "POST",
+        body: { note },
+      }),
+    onSuccess: () => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inspection"] });
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inspections"] });
+    },
+  });
+}
+
+// --------------------------------------------------------------- notifications
+
+export interface NotificationRow {
+  id: string;
+  alertKey: string;
+  channel: "email" | "sms" | "whatsapp" | "in_app";
+  state: "queued" | "sending" | "sent" | "failed" | "suppressed";
+  subjectType: string;
+  subjectId: string;
+  destination: string;
+  subject: string | null;
+  body: string | null;
+  scheduledFor: string;
+  attempts: number;
+  lastError: string | null;
+  sentAt: string | null;
+  providerReference: string | null;
+  createdAt: string;
+  partyName: string | null;
+}
+
+/**
+ * What was sent about one record.
+ *
+ * Queued rows are included deliberately. Annual rent schedules its 90/60/30/7
+ * reminders months ahead, and seeing "queued for 12 October" is how an agent
+ * knows the ladder is set up before it matters.
+ */
+export function useNotifications(
+  filter: {
+    subjectType?: string;
+    subjectId?: string;
+    state?: NotificationRow["state"];
+  } = {},
+) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const query = new URLSearchParams();
+  if (filter.subjectType) query.set("subjectType", filter.subjectType);
+  if (filter.subjectId) query.set("subjectId", filter.subjectId);
+  if (filter.state) query.set("state", filter.state);
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+
+  return useOrgQuery<{ notifications: NotificationRow[] }>(
+    ["org", orgId, "notifications", suffix],
+    (id) => `/v1/organisations/${id}/notifications${suffix}`,
+  );
+}
+
+export function useNotificationHealth() {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{
+    queued: number;
+    failed: number;
+    sentToday: number;
+    oldestQueuedAt: string | null;
+  }>(
+    ["org", orgId, "notification-health"],
+    (id) => `/v1/organisations/${id}/notifications/health`,
+    {
+      staleTime: 30_000,
+    },
+  );
+}
+
+export function useRetryNotification() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string; state: string }, ApiError, { notificationId: string }>({
+    mutationFn: ({ notificationId }) =>
+      apiFetch(`/v1/organisations/${orgId}/notifications/${notificationId}/retry`, {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "notification"] });
+    },
+  });
+}
+
+export function useSuppressNotification() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; state: string },
+    ApiError,
+    { notificationId: string; reason: string }
+  >({
+    mutationFn: ({ notificationId, reason }) =>
+      apiFetch(`/v1/organisations/${orgId}/notifications/${notificationId}/suppress`, {
+        method: "POST",
+        body: { reason },
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "notification"] });
+    },
+  });
+}
+
+// --------------------------------------------------------------- portfolio writes
+
+/**
+ * CREATING THE PORTFOLIO.
+ *
+ * Until these existed the product could be read but not set up: there was no
+ * way to add a property, a unit or a person except by seeding the database.
+ *
+ * Every one of them invalidates the whole organisation subtree rather than a
+ * narrow key. A new unit changes the property's occupancy tile, its rent roll,
+ * the dashboard counts and the tenancy wizard's unit list — enumerating those
+ * is how one of them goes stale.
+ */
+
+export type PropertyType = "apartment_block" | "detached" | "terrace" | "duplex" | "condo" | "land";
+export type UnitStatus = "occupied" | "vacant" | "notice" | "offline";
+export type PartyStage = "applicant" | "prospect" | "approved" | "tenant" | "owner" | "vendor";
+
+export interface CreatePropertyInput {
+  name: string;
+  addressLine: string;
+  city: string;
+  region: string;
+  jurisdictionCode: string;
+  propertyType: PropertyType;
+  description?: string;
+  yearBuilt?: number;
+  coverPhotoUrl?: string;
+  applicationFeeMode?: "none" | "fixed" | "custom";
+  applicationFeeAmount?: string;
+  applicationFeeCurrency?: "NGN" | "USD";
+  applicationsOpen?: boolean;
+}
+
+export function useCreateProperty() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string; applicationSlug: string }, ApiError, CreatePropertyInput>({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/properties`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useUpdateProperty() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { propertyId: string } & Partial<Omit<CreatePropertyInput, "jurisdictionCode">>
+  >({
+    mutationFn: ({ propertyId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/properties/${propertyId}`, { method: "PATCH", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useArchiveProperty() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, { propertyId: string }>({
+    mutationFn: ({ propertyId }) =>
+      apiFetch(`/v1/organisations/${orgId}/properties/${propertyId}/archive`, { method: "POST" }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export interface CreateUnitInput {
+  propertyId: string;
+  label: string;
+  bedrooms?: number;
+  bathrooms?: number;
+  sizeSqm?: number;
+  marketRentAmount: string;
+  marketRentCurrency: "NGN" | "USD";
+  rentCycle: "annual" | "biannual" | "quarterly" | "monthly";
+  amenities?: string[];
+  status?: UnitStatus;
+}
+
+export function useCreateUnit() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, CreateUnitInput>({
+    mutationFn: ({ propertyId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/properties/${propertyId}/units`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useUpdateUnit() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { unitId: string } & Partial<Omit<CreateUnitInput, "propertyId">>
+  >({
+    mutationFn: ({ unitId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/units/${unitId}`, { method: "PATCH", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useArchiveUnit() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, { unitId: string }>({
+    mutationFn: ({ unitId }) =>
+      apiFetch(`/v1/organisations/${orgId}/units/${unitId}/archive`, { method: "POST" }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+/** Attaches an already-uploaded photograph to a property or a unit. */
+export function useAttachMedia() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { propertyId?: string; unitId?: string; storagePath: string; caption?: string }
+  >({
+    mutationFn: (body) => apiFetch(`/v1/organisations/${orgId}/media`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useAddOwnership() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { propertyId: string; partyId: string; sharePercent: number; fromDate: string; toDate?: string }
+  >({
+    mutationFn: ({ propertyId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/properties/${propertyId}/ownerships`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useEndOwnership() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, { ownershipId: string; toDate: string }>({
+    mutationFn: ({ ownershipId, toDate }) =>
+      apiFetch(`/v1/organisations/${orgId}/ownerships/${ownershipId}/end`, {
+        method: "POST",
+        body: { toDate },
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export interface CreatePartyInput {
+  name: string;
+  email?: string;
+  phone?: string;
+  stage?: PartyStage;
+  country?: "NG" | "US";
+  reportingCurrency?: "NGN" | "USD";
+  employer?: string;
+  monthlyIncomeAmount?: string;
+  monthlyIncomeCurrency?: "NGN" | "USD";
+}
+
+export function useCreateParty() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, CreatePartyInput>({
+    mutationFn: (body) => apiFetch(`/v1/organisations/${orgId}/parties`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useUpdateParty() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, { partyId: string } & Partial<CreatePartyInput>>({
+    mutationFn: ({ partyId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/parties/${partyId}`, { method: "PATCH", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+// --------------------------------------------------------------- screening and adverse action
+
+/**
+ * SCREENING AND ADVERSE ACTION — US JURISDICTIONS ONLY.
+ *
+ * The most legally consequential corner of the product, and the one where a
+ * convenient shortcut is most expensive. Three rules ride on these hooks:
+ *
+ *   CRITERIA ARE WRITTEN, VERSIONED AND IMMUTABLE. Publishing a change creates
+ *   a new version; the old one is closed, not edited. Every decision records
+ *   which version it was judged against, and a criteria row rewritten after the
+ *   fact would make that record a lie.
+ *
+ *   ADVERSE ACTION IS NOT ONLY DENIAL. Requiring a co-signer, raising the
+ *   deposit, or offering terms worse than advertised all trigger it.
+ *
+ *   WHERE A CONSUMER REPORT WAS USED THE WORKFLOW IS TWO-STEP: a pre-adverse
+ *   notice with a copy of the report and a waiting period, then a final notice.
+ */
+
+export interface ScreeningCriteria {
+  id: string;
+  propertyId: string | null;
+  propertyName: string | null;
+  version: number;
+  body: string;
+  incomeMultiple: string | null;
+  minimumCreditScore: number | null;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  publishedByName: string | null;
+  /** True for the version currently in force — the one an open effective_to. */
+  isCurrent: boolean;
+}
+
+export function useScreeningCriteria(propertyId?: string) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const suffix = propertyId ? `?propertyId=${propertyId}` : "";
+
+  return useOrgQuery<{ criteria: ScreeningCriteria[] }>(
+    ["org", orgId, "screening-criteria", propertyId ?? "all"],
+    (id) => `/v1/organisations/${id}/screening-criteria${suffix}`,
+  );
+}
+
+/** Publishing never edits — it closes the version in force and opens a new one. */
+export function usePublishScreeningCriteria() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; version: number },
+    ApiError,
+    {
+      propertyId?: string | null;
+      body: string;
+      incomeMultiple?: string | null;
+      minimumCreditScore?: number | null;
+    }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/screening-criteria`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) {
+        void queryClient.invalidateQueries({ queryKey: ["org", orgId, "screening-criteria"] });
+      }
+    },
+  });
+}
+
+export type AdverseActionReason =
+  "denial" | "cosigner_required" | "increased_deposit" | "less_favourable_terms";
+
+export interface AdverseAction {
+  id: string;
+  reason: AdverseActionReason;
+  stage: "pre_adverse" | "final";
+  consumerReportUsed: boolean;
+  reportingAgencyName: string | null;
+  reportingAgencyContact: string | null;
+  screeningCriteriaId: string | null;
+  evidenceNote: string | null;
+  deliveredVia: string | null;
+  deliveredOn: string | null;
+  createdAt: string;
+  createdByName: string | null;
+}
+
+export function useAdverseActions(applicationId: string | undefined) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{ actions: AdverseAction[] }>(
+    ["org", orgId, "adverse-actions", applicationId ?? ""],
+    (id) => `/v1/organisations/${id}/applications/${applicationId}/adverse-actions`,
+    { enabled: Boolean(applicationId) },
+  );
+}
+
+export function useRecordAdverseAction() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; stage: string },
+    ApiError,
+    {
+      applicationId: string;
+      reason: AdverseActionReason;
+      stage: "pre_adverse" | "final";
+      consumerReportUsed: boolean;
+      reportingAgencyName?: string | null;
+      reportingAgencyContact?: string | null;
+      screeningCriteriaId?: string | null;
+      evidenceNote?: string | null;
+      deliveredVia?: "email" | "post" | "hand" | "sms" | null;
+    }
+  >({
+    mutationFn: ({ applicationId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/applications/${applicationId}/adverse-actions`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (orgId) {
+        void queryClient.invalidateQueries({ queryKey: ["org", orgId, "adverse-actions"] });
+      }
+    },
+  });
+}
+
+// --------------------------------------------------------------- vendors
+
+export interface VendorRecord {
+  id: string;
+  name: string;
+  trade: string;
+  phone: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+  rate: Money | null;
+  rateUnit: string | null;
+  active: boolean;
+  jobsCompleted: number;
+  openJobs: number;
+}
+
+export function useVendorDirectory() {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{ vendors: VendorRecord[] }>(
+    opsKeys.vendors(orgId),
+    (id) => `/v1/organisations/${id}/vendors`,
+  );
+}
+
+export function useSaveVendor() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    {
+      name: string;
+      trade: string;
+      phone?: string;
+      email?: string;
+      rateAmount?: string;
+      rateCurrency?: "NGN" | "USD";
+      rateUnit?: string;
+    }
+  >({
+    mutationFn: (body) => apiFetch(`/v1/organisations/${orgId}/vendors`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: opsKeys.vendors(orgId) });
+    },
+  });
+}
+
+/**
+ * One vendor, with the job history that answers "have they done this before,
+ * and what did it cost".
+ *
+ * `billed` is grouped BY CURRENCY. A vendor who works Lagos and Houston has two
+ * totals and never one — producing a single figure would need a rate, and a
+ * rate belongs to a statement rather than to a directory card.
+ */
+export interface VendorJob {
+  id: string;
+  reference: string;
+  title: string;
+  status: WorkOrderStatus;
+  urgency: "low" | "normal" | "high" | "emergency";
+  reportedOn: string;
+  closedAt: string | null;
+  cost: Money | null;
+  propertyName: string;
+  unitLabel: string | null;
+}
+
+export interface VendorDetail extends VendorRecord {
+  partyId: string | null;
+  billed: Array<{ currency: "NGN" | "USD"; amount: string }>;
+  createdAt: string;
+}
+
+export function useVendor(vendorId: string | undefined) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{ vendor: VendorDetail; jobs: VendorJob[] }>(
+    ["org", orgId, "vendor", vendorId ?? ""],
+    (id) => `/v1/organisations/${id}/vendors/${vendorId}`,
+    { enabled: Boolean(vendorId) },
+  );
+}
+
+export function useUpdateVendor() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    {
+      vendorId: string;
+      name?: string;
+      trade?: string;
+      phone?: string | null;
+      email?: string | null;
+      rateAmount?: string | null;
+      rateCurrency?: "NGN" | "USD" | null;
+      rateUnit?: string | null;
+      active?: boolean;
+    }
+  >({
+    mutationFn: ({ vendorId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/vendors/${vendorId}`, { method: "PATCH", body }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({ queryKey: opsKeys.vendors(orgId) });
+      void queryClient.invalidateQueries({
+        queryKey: ["org", orgId, "vendor", variables.vendorId],
+      });
+    },
+  });
+}
+
+/**
+ * Records what a job cost, separately from closing it.
+ *
+ * The invoice usually arrives after the work is done. Passing nulls clears the
+ * figure, because an invoice can be wrong and the fix is to remove the number
+ * rather than leave one nobody stands behind.
+ */
+export function useRecordWorkOrderCost() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { workOrderId: string; amount: string | null; currency: "NGN" | "USD" | null }
+  >({
+    mutationFn: ({ workOrderId, amount, currency }) =>
+      apiFetch(`/v1/organisations/${orgId}/work-orders/${workOrderId}/cost`, {
+        method: "POST",
+        body: { amount, currency },
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: opsKeys.workOrder(orgId, variables.workOrderId),
+      });
+      void queryClient.invalidateQueries({ queryKey: opsKeys.workOrders(orgId) });
+      void queryClient.invalidateQueries({ queryKey: opsKeys.vendors(orgId) });
+    },
+  });
+}
+
+// --------------------------------------------------------------- accounting
+
+/**
+ * EXPENSES, BUDGETS AND REPORTS.
+ *
+ * The other half of the ledger. Every total here arrives already grouped by
+ * currency and already summed in Postgres — never reduce these in the browser.
+ * A portfolio holding ₦13,500,000 and $4,600 has two totals, and a `.reduce()`
+ * over parsed strings is how a rounding error reaches an owner's remittance.
+ */
+
+export const accountingKeys = {
+  categories: (orgId: string) => ["org", orgId, "expense-categories"] as const,
+  expenses: (orgId: string, filter: string) => ["org", orgId, "expenses", filter] as const,
+  incomeStatement: (orgId: string, filter: string) =>
+    ["org", orgId, "income-statement", filter] as const,
+  rentRoll: (orgId: string) => ["org", orgId, "rent-roll"] as const,
+  budgets: (orgId: string, filter: string) => ["org", orgId, "budgets", filter] as const,
+};
+
+export interface ExpenseCategory {
+  id: string;
+  key: string;
+  label: string;
+  /** Whose cost this usually is. A hint on the form, never a rule. */
+  billableDefault: boolean;
+  isCustom: boolean;
+}
+
+export interface ExpenseRow {
+  id: string;
+  propertyId: string;
+  propertyName: string;
+  unitId: string | null;
+  unitLabel: string | null;
+  categoryId: string;
+  categoryKey: string;
+  categoryLabel: string;
+  workOrderId: string | null;
+  workOrderReference: string | null;
+  vendorId: string | null;
+  vendorName: string | null;
+  amount: Money;
+  description: string;
+  reference: string | null;
+  incurredOn: string;
+  paidOn: string | null;
+  /** True while the agency has not settled it. */
+  outstanding: boolean;
+  billableToOwner: boolean;
+  receiptStoragePath: string | null;
+  createdAt: string;
+}
+
+export interface CurrencyTotal {
+  currency: "NGN" | "USD";
+  amount: string;
+  count: number;
+}
+
+export function useExpenseCategories() {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{ categories: ExpenseCategory[] }>(
+    accountingKeys.categories(orgId),
+    (id) => `/v1/organisations/${id}/expense-categories`,
+    { staleTime: 300_000 },
+  );
+}
+
+export function useExpenses(filter: {
+  propertyId?: string;
+  categoryId?: string;
+  workOrderId?: string;
+  from?: string;
+  to?: string;
+  unpaidOnly?: boolean;
+}) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const query = new URLSearchParams();
+  if (filter.propertyId) query.set("propertyId", filter.propertyId);
+  if (filter.categoryId) query.set("categoryId", filter.categoryId);
+  if (filter.workOrderId) query.set("workOrderId", filter.workOrderId);
+  if (filter.from) query.set("from", filter.from);
+  if (filter.to) query.set("to", filter.to);
+  if (filter.unpaidOnly) query.set("unpaidOnly", "true");
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+
+  return useOrgQuery<{
+    expenses: ExpenseRow[];
+    totals: CurrencyTotal[];
+    outstanding: CurrencyTotal[];
+  }>(accountingKeys.expenses(orgId, suffix), (id) => `/v1/organisations/${id}/expenses${suffix}`);
+}
+
+export interface RecordExpenseInput {
+  propertyId: string;
+  unitId?: string;
+  categoryId: string;
+  workOrderId?: string;
+  vendorId?: string;
+  amount: string;
+  currency: "NGN" | "USD";
+  description: string;
+  reference?: string;
+  incurredOn: string;
+  paidOn?: string;
+  billableToOwner?: boolean;
+  receiptStoragePath?: string;
+}
+
+export function useRecordExpense() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, RecordExpenseInput>({
+    mutationFn: (body) => apiFetch(`/v1/organisations/${orgId}/expenses`, { method: "POST", body }),
+    onSuccess: () => {
+      // An expense moves the owner statement, the income statement, the budget
+      // comparison and possibly a work order's cost. Enumerating those keys is
+      // how one of them goes stale.
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export function useUpdateExpense() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { expenseId: string } & Partial<Omit<RecordExpenseInput, "propertyId" | "currency">>
+  >({
+    mutationFn: ({ expenseId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/expenses/${expenseId}`, { method: "PATCH", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+/** Behind `payment.void`: removing a cost changes what an owner is paid. */
+export function useDeleteExpense() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, { expenseId: string }>({
+    mutationFn: ({ expenseId }) =>
+      apiFetch(`/v1/organisations/${orgId}/expenses/${expenseId}`, { method: "DELETE" }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+export interface IncomeStatement {
+  period: { from: string; to: string };
+  income: Array<{ currency: "NGN" | "USD"; amount: string }>;
+  expenses: Array<{ currency: "NGN" | "USD"; amount: string; billableAmount: string }>;
+  expensesByCategory: Array<{
+    categoryKey: string;
+    categoryLabel: string;
+    currency: "NGN" | "USD";
+    amount: string;
+    count: number;
+  }>;
+  /** States the cash-in / accrued-out asymmetry so no screen has to. */
+  basis: string;
+}
+
+export function useIncomeStatement(filter: { from: string; to: string; propertyId?: string }) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const query = new URLSearchParams({ from: filter.from, to: filter.to });
+  if (filter.propertyId) query.set("propertyId", filter.propertyId);
+  const suffix = `?${query.toString()}`;
+
+  return useOrgQuery<IncomeStatement>(
+    accountingKeys.incomeStatement(orgId, suffix),
+    (id) => `/v1/organisations/${id}/reports/income-statement${suffix}`,
+  );
+}
+
+export interface RentRollRow {
+  propertyId: string;
+  propertyName: string;
+  unitId: string;
+  unitLabel: string;
+  unitStatus: string;
+  tenancyId: string | null;
+  tenantName: string | null;
+  rent: Money | null;
+  rentCycle: "annual" | "biannual" | "quarterly" | "monthly" | null;
+  /** Contracted rent scaled to a year, so cycles can be compared. */
+  annualised: Money | null;
+  startDate: string | null;
+  endDate: string | null;
+  daysRemaining: number | null;
+  outstanding: Money | null;
+}
+
+export function useRentRoll() {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{
+    rows: RentRollRow[];
+    totals: Array<{ currency: "NGN" | "USD"; annualised: string; tenancyCount: number }>;
+  }>(accountingKeys.rentRoll(orgId), (id) => `/v1/organisations/${id}/reports/rent-roll`);
+}
+
+export interface BudgetRow {
+  id: string;
+  propertyId: string | null;
+  propertyName: string;
+  categoryId: string | null;
+  categoryLabel: string;
+  periodYear: number;
+  periodMonth: number | null;
+  budgeted: Money;
+  actual: Money;
+}
+
+export function useBudgets(filter: { year: number; propertyId?: string }) {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+  const query = new URLSearchParams({ year: String(filter.year) });
+  if (filter.propertyId) query.set("propertyId", filter.propertyId);
+  const suffix = `?${query.toString()}`;
+
+  return useOrgQuery<{ budgets: BudgetRow[] }>(
+    accountingKeys.budgets(orgId, suffix),
+    (id) => `/v1/organisations/${id}/budgets${suffix}`,
+  );
+}
+
+export function useSaveBudget() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    {
+      propertyId?: string | null;
+      categoryId?: string | null;
+      periodYear: number;
+      periodMonth?: number | null;
+      amount: string;
+      currency: "NGN" | "USD";
+      note?: string;
+    }
+  >({
+    mutationFn: (body) => apiFetch(`/v1/organisations/${orgId}/budgets`, { method: "PUT", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+    },
+  });
+}
+
+// --------------------------------------------------------------- bulk import
+
+/**
+ * BULK IMPORT.
+ *
+ * Preview and commit take the same body and share one resolver on the server,
+ * so what the preview reports is exactly what the commit will do. Neither hook
+ * caches: an import is a one-shot act against data that may have moved since
+ * the file was chosen.
+ */
+
+export interface ImportRowInput {
+  rowNumber: number;
+  propertyName?: string;
+  addressLine?: string;
+  city?: string;
+  region?: string;
+  unitLabel?: string;
+  tenantName?: string;
+  tenantEmail?: string;
+  tenantPhone?: string;
+  rentAmount?: string;
+  rentCurrency?: string;
+  rentCycle?: string;
+  startDate?: string;
+  endDate?: string;
+  /** The PDF's filename as written in the spreadsheet, for matching. */
+  agreementFile?: string;
+  /** Storage path, once the browser has uploaded it. Commit only. */
+  agreementStoragePath?: string;
+}
+
+export interface ImportIssue {
+  rowNumber: number;
+  field: string;
+  severity: "error" | "warning";
+  message: string;
+}
+
+export interface ResolvedImportRow {
+  rowNumber: number;
+  propertyName: string;
+  unitLabel: string;
+  tenantName: string;
+  rentAmount: string;
+  rentCurrency: "NGN" | "USD";
+  rentCycle: "annual" | "biannual" | "quarterly" | "monthly";
+  startDate: string;
+  endDate: string;
+  agreementFile: string | null;
+  agreementMatched: boolean;
+  /** What committing this row would do, per entity. */
+  actions: {
+    property: "match" | "create" | "blocked";
+    unit: "match" | "create" | "blocked";
+    party: "match" | "create" | "blocked";
+    tenancy: "create" | "blocked";
+  };
+}
+
+export interface ImportPreview {
+  rows: ResolvedImportRow[];
+  issues: ImportIssue[];
+  summary: {
+    total: number;
+    ready: number;
+    blocked: number;
+    propertiesToCreate: number;
+    unitsToCreate: number;
+    peopleToCreate: number;
+    agreementsNamed: number;
+  };
+}
+
+export function usePreviewImport() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    ImportPreview,
+    ApiError,
+    { rows: ImportRowInput[]; jurisdictionCode?: string }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/import/tenancies/preview`, { method: "POST", body }),
+  });
+}
+
+export function useCommitImport() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    {
+      created: {
+        properties: number;
+        units: number;
+        people: number;
+        tenancies: number;
+        agreements: number;
+      };
+    },
+    ApiError,
+    { rows: ImportRowInput[]; jurisdictionCode?: string }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/import/tenancies/commit`, { method: "POST", body }),
+    onSuccess: () => {
+      // An import touches properties, units, people, tenancies, the dashboard
+      // counts and the rent roll. Enumerating those keys is how one goes stale.
       if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
     },
   });

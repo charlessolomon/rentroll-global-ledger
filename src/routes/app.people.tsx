@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Search, Users } from "lucide-react";
+import { Plus, Search, Users } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
@@ -23,6 +23,9 @@ import {
 } from "@/components/ui/table";
 import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
 import { useParties } from "@/lib/queries";
+import { Button } from "@/components/ui/button";
+import { PersonDialog } from "@/components/portfolio/PersonDialog";
+import { useCan } from "@/lib/session-context";
 import { formatDecimal } from "@/lib/money";
 
 export const Route = createFileRoute("/app/people")({
@@ -59,13 +62,15 @@ const STAGE_TONE: Record<string, "paid" | "due" | "info" | "muted"> = {
 function PeoplePage() {
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState("all");
+  const [adding, setAdding] = useState(false);
+  const canAdd = useCan("property.edit");
 
   const { data, isLoading, error, refetch } = useParties(stage === "all" ? undefined : stage);
   const parties = data?.parties ?? [];
 
   const filtered = parties.filter((party) => {
     if (query.trim() === "") return true;
-    const haystack = `${party["name"]} ${party["email"] ?? ""} ${party["phone"] ?? ""}`;
+    const haystack = `${party.name} ${party.email ?? ""} ${party.phone ?? ""}`;
     return haystack.toLowerCase().includes(query.trim().toLowerCase());
   });
 
@@ -73,6 +78,13 @@ function PeoplePage() {
     <AppShell
       title="People"
       subtitle={isLoading ? "Loading…" : `${parties.length} in your organisation`}
+      actions={
+        canAdd ? (
+          <Button size="sm" onClick={() => setAdding(true)}>
+            <Plus className="mr-1.5 h-4 w-4" aria-hidden /> Add a person
+          </Button>
+        ) : null
+      }
     >
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <div className="relative min-w-[16rem] flex-1">
@@ -115,6 +127,13 @@ function PeoplePage() {
                 ? "Applicants, tenants, owners and vendors all appear here as one record each."
                 : "Try a different search term or clear the stage filter."
             }
+            action={
+              parties.length === 0 && canAdd ? (
+                <Button onClick={() => setAdding(true)}>
+                  <Plus className="mr-1.5 h-4 w-4" aria-hidden /> Add a person
+                </Button>
+              ) : null
+            }
           />
         }
       >
@@ -132,16 +151,13 @@ function PeoplePage() {
             </TableHeader>
             <TableBody>
               {filtered.map((party) => {
-                const income = party["monthlyIncome"] as {
-                  amount: string;
-                  currency: "NGN" | "USD";
-                } | null;
-                const stageValue = party["stage"] as string;
-                const avatar = party["avatarUrl"] as string | null;
-                const name = party["name"] as string;
+                const income = party.monthlyIncome;
+                const stageValue = party.stage;
+                const avatar = party.avatarUrl;
+                const name = party.name;
 
                 return (
-                  <TableRow key={party["id"] as string}>
+                  <TableRow key={party.id}>
                     <TableCell>
                       <div className="flex items-center gap-2.5">
                         <Avatar className="h-8 w-8">
@@ -152,14 +168,14 @@ function PeoplePage() {
                       </div>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      <span className="block truncate">{(party["email"] as string) ?? "—"}</span>
-                      <span className="block text-xs">{(party["phone"] as string) ?? ""}</span>
+                      <span className="block truncate">{party.email ?? "—"}</span>
+                      <span className="block text-xs">{party.phone ?? ""}</span>
                     </TableCell>
                     <TableCell>
                       <Pill tone={STAGE_TONE[stageValue] ?? "muted"}>{stageValue}</Pill>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      {(party["employer"] as string) ?? "—"}
+                      {party.employer ?? "—"}
                     </TableCell>
                     <TableCell className="tabular text-right text-sm">
                       {income ? (
@@ -172,18 +188,11 @@ function PeoplePage() {
                       )}
                     </TableCell>
                     <TableCell className="text-right text-sm text-muted-foreground">
-                      {(party["tenancyCount"] as number) > 0
-                        ? `${party["tenancyCount"] as number} tenancy`
-                        : null}
-                      {(party["ownershipCount"] as number) > 0 ? (
-                        <span className="block text-xs">
-                          {party["ownershipCount"] as number} owned
-                        </span>
+                      {party.tenancyCount > 0 ? `${party.tenancyCount} tenancy` : null}
+                      {party.ownershipCount > 0 ? (
+                        <span className="block text-xs">{party.ownershipCount} owned</span>
                       ) : null}
-                      {(party["tenancyCount"] as number) === 0 &&
-                      (party["ownershipCount"] as number) === 0
-                        ? "—"
-                        : null}
+                      {party.tenancyCount === 0 && party.ownershipCount === 0 ? "—" : null}
                     </TableCell>
                   </TableRow>
                 );
@@ -192,6 +201,17 @@ function PeoplePage() {
           </Table>
         </div>
       </QueryState>
+
+      {adding ? (
+        <PersonDialog
+          open={adding}
+          onOpenChange={setAdding}
+          // The filter in view is a good guess at what they are adding.
+          defaultStage={
+            stage === "all" || stage === "approved" ? "prospect" : (stage as "tenant" | "owner")
+          }
+        />
+      ) : null}
     </AppShell>
   );
 }
