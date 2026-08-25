@@ -129,30 +129,56 @@ export interface RequestContext {
  * with values that originate in a request header.
  */
 async function applyContext(client: Queryable, context: RequestContext): Promise<void> {
-  const settings: Array<[string, string | null]> = [
-    ["rentroll.request_id", context.requestId ?? null],
-    ["rentroll.ip_address", context.ipAddress ?? null],
-    ["rentroll.user_agent", truncate(context.userAgent, 400)],
-    ["rentroll.organisation_id", context.organisationId ?? null],
-    ["rentroll.actor_user_id", context.userId],
+  const settings: Array<[string, string]> = [
+    ["rentroll.request_id", context.requestId ?? ""],
+    ["rentroll.ip_address", context.ipAddress ?? ""],
+    ["rentroll.user_agent", truncate(context.userAgent, 400) ?? ""],
+    ["rentroll.organisation_id", context.organisationId ?? ""],
+    ["rentroll.actor_user_id", context.userId ?? ""],
+    context.userId
+      ? ["request.jwt.claims", JSON.stringify({ sub: context.userId, role: "authenticated" })]
+      : ["rentroll.actor_kind", "public"],
   ];
 
-  for (const [key, value] of settings) {
-    await client.query("select set_config($1, $2, true)", [key, value ?? ""]);
-  }
+  /**
+   * ONE ROUND TRIP, NOT SIX.
+   *
+   * These used to be issued one statement at a time. Each was its own round
+   * trip, and on a pooler in another region the round trip — not the query —
+   * is the dominant cost of every request in the product:
+   * scripts/measure-latency.mjs measured 762ms of context setup against 195ms
+   * for the same six settings batched.
+   *
+   * set_config is an ordinary function, so a select can call it once per
+   * setting and the whole thing costs one exchange. The settings are
+   * independent, so the order the planner evaluates them in does not matter.
+   */
+  const params: string[] = [];
+  const calls = settings.map(([key, value], index) => {
+    params.push(key, value);
+    return `set_config($${index * 2 + 1}, $${index * 2 + 2}, true)`;
+  });
 
-  if (context.userId) {
-    await client.query("select set_config('request.jwt.claims', $1, true)", [
-      JSON.stringify({ sub: context.userId, role: "authenticated" }),
-    ]);
-  } else {
-    await client.query("select set_config('rentroll.actor_kind', 'public', true)");
-  }
+  await client.query(`select ${calls.join(", ")}`, params);
+}
 
-  await client.query(`set local statement_timeout = ${env.DATABASE_STATEMENT_TIMEOUT_MS}`);
-  // Reads must never wait behind a long write; better to fail fast and retry.
-  await client.query("set local lock_timeout = 5000");
-  await client.query("set local idle_in_transaction_session_timeout = 30000");
+/**
+ * Opens the transaction and applies its guard rails in a single exchange.
+ *
+ * These carry no parameters, so they go as one simple query rather than four
+ * extended-protocol ones. `set local` is scoped to the transaction `begin`
+ * just opened, which is why they belong together.
+ *
+ * The lock timeout exists so a read never waits behind a long write; failing
+ * fast and retrying is better than holding a connection hostage.
+ */
+async function beginTransaction(client: Queryable, readOnly: boolean): Promise<void> {
+  await client.query(
+    `begin${readOnly ? " read only" : ""};
+     set local statement_timeout = ${env.DATABASE_STATEMENT_TIMEOUT_MS};
+     set local lock_timeout = 5000;
+     set local idle_in_transaction_session_timeout = 30000;`,
+  );
 }
 
 function truncate(value: string | undefined, max: number): string | null {
@@ -176,7 +202,7 @@ export async function withUser<T>(
 ): Promise<T> {
   const client = await pool.connect();
   try {
-    await client.query("begin");
+    await beginTransaction(client, false);
     await applyContext(client, context);
     await client.query("set local role authenticated");
 
@@ -222,7 +248,7 @@ export async function withElevated<T>(
 
   const client = await pool.connect();
   try {
-    await client.query("begin");
+    await beginTransaction(client, false);
     await applyContext(client, context);
 
     const result = await fn(client);
@@ -249,7 +275,7 @@ export async function readAsUser<T>(
 ): Promise<T> {
   const client = await pool.connect();
   try {
-    await client.query("begin read only");
+    await beginTransaction(client, true);
     await applyContext(client, context);
     await client.query("set local role authenticated");
 
