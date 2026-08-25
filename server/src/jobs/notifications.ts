@@ -384,7 +384,14 @@ export async function drainNotifications(limit = 100): Promise<DrainResult> {
         } else {
           // A message that can never work is retired now rather than occupying
           // the queue for five more passes.
-          const permanent = /not a usable|No destination/i.test(result.error ?? "");
+          //
+          // The ADAPTER decides this, because only it can tell an invalid
+          // number from a provider outage. The wording match survives as a
+          // fallback for an adapter that does not set the flag; it used to be
+          // the whole test, which silently made every real provider's hard
+          // failures look transient.
+          const permanent =
+            result.permanent ?? /not a usable|No destination/i.test(result.error ?? "");
           await client.query(
             `update public.notifications
                 set state = case when $2 then 'failed'::public.notification_state

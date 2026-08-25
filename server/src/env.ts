@@ -65,6 +65,29 @@ const schema = z
      * with it, and there is exactly one place to rotate. See lib/ai-edge.ts.
      */
 
+    /**
+     * NOTIFICATION TRANSPORTS.
+     *
+     * All optional here and enforced by the superRefine below, because the
+     * rule is conditional: development may run on the mock, production may
+     * not. Every one of these is a credential, so none has a default.
+     */
+    RESEND_API_KEY: z.string().min(10).optional(),
+    /** Must be a sender Resend has verified for the domain, e.g. "Ashgrove <rent@ashgroveestates.ng>". */
+    NOTIFICATION_EMAIL_FROM: z.string().min(3).optional(),
+
+    TWILIO_ACCOUNT_SID: z.string().startsWith("AC").optional(),
+    TWILIO_AUTH_TOKEN: z.string().min(20).optional(),
+    /** E.164, e.g. +14155550100. */
+    TWILIO_SMS_FROM: z.string().optional(),
+    TWILIO_WHATSAPP_FROM: z.string().optional(),
+    /**
+     * The Content SID of a WhatsApp template Meta has approved. Without one,
+     * business-initiated WhatsApp is refused outside a 24-hour session window.
+     * See lib/notify.ts.
+     */
+    TWILIO_WHATSAPP_CONTENT_SID: z.string().startsWith("HX").optional(),
+
     CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://127.0.0.1:3000"),
 
     RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
@@ -122,6 +145,61 @@ const schema = z
           "SUPABASE_JWT_SECRET must not be set in production. Tokens are verified " +
           "from the project's JWKS endpoint; a shared secret here would let anyone " +
           "holding it forge a token for any user.",
+      });
+    }
+
+    /**
+     * A credential is useless without the sender it authorises, and a sender
+     * is useless without the credential. Half-configured is a boot failure
+     * rather than a channel that silently never works.
+     */
+    if (Boolean(config.RESEND_API_KEY) !== Boolean(config.NOTIFICATION_EMAIL_FROM)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["NOTIFICATION_EMAIL_FROM"],
+        message:
+          "RESEND_API_KEY and NOTIFICATION_EMAIL_FROM must be set together. " +
+          "One without the other configures an email channel that cannot send.",
+      });
+    }
+
+    if (Boolean(config.TWILIO_ACCOUNT_SID) !== Boolean(config.TWILIO_AUTH_TOKEN)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["TWILIO_AUTH_TOKEN"],
+        message: "TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN must be set together.",
+      });
+    }
+
+    if (config.TWILIO_ACCOUNT_SID && !config.TWILIO_SMS_FROM && !config.TWILIO_WHATSAPP_FROM) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["TWILIO_SMS_FROM"],
+        message:
+          "Twilio is configured with no sender. Set TWILIO_SMS_FROM, " +
+          "TWILIO_WHATSAPP_FROM, or both — otherwise no message can leave.",
+      });
+    }
+
+    /**
+     * PRODUCTION MAY NOT RUN ON THE MOCK.
+     *
+     * The mock reports every message as delivered and sends nothing. In
+     * production that is the worst available outcome: the queue drains, the
+     * record says the tenant was reminded, and the gap is only discovered when
+     * someone is pursued for rent over a notice they never received. Email is
+     * required because it is the one channel every jurisdiction here relies on;
+     * SMS and WhatsApp remain optional per market.
+     */
+    if (config.isProduction && !config.RESEND_API_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["RESEND_API_KEY"],
+        message:
+          "No email transport is configured while NODE_ENV=production. The " +
+          "mock provider reports delivery without sending anything, which " +
+          "would make the notification record untrue. Configure RESEND_API_KEY " +
+          "and NOTIFICATION_EMAIL_FROM.",
       });
     }
 

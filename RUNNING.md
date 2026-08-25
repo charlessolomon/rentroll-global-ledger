@@ -131,9 +131,9 @@ curl -X POST -H "Authorization: Bearer $SUPABASE_PAT" \
 ## Tests
 
 ```bash
-cd server && npm test      # 59 RLS / ledger / audit / fees / notification tests
+cd server && npm test      # 97 RLS / ledger / audit / fees / notification / config / delivery tests
 cd server && npm run smoke # 92 end-to-end checks against a RUNNING API
-npm test                   # (repo root) 11 rent-timeline geometry tests
+npm test                   # (repo root) 25 rent-timeline and CSV tests
 ```
 
 `npm test` covers all four access-control layers, the ledger invariants and
@@ -182,3 +182,34 @@ supabase db push --db-url "<DATABASE_URL from server/.env>"
 - Use the **session** pooler (port 5432), never the transaction pooler (6543).
   Each request issues `SET LOCAL ROLE`, and transaction pooling can hand the
   same backend to another client mid-flight.
+- `RESEND_API_KEY` and `NOTIFICATION_EMAIL_FROM` must be set. Production
+  refuses to start without an email transport, because the mock provider
+  reports every message as delivered and sends nothing — which would make the
+  notification record untrue.
+- Apply the blueprint as a whole. `render.yaml` declares **two** services: the
+  web API and the `rentroll-notifications` cron. Without the cron the reminder
+  ladder is scheduled and never sent, and the queue grows silently.
+
+## The notification worker
+
+```bash
+cd server
+npm run job:notifications           # schedule, then drain
+npm run job:notifications schedule  # queue only, send nothing
+npm run job:notifications drain     # send what is queued
+```
+
+Runs hourly in production as a Render cron (`node dist/jobs/run.js`), and
+deliberately not as a timer inside the API: two API instances behind a load
+balancer would each fire it, and "why did that tenant get four reminders" is a
+bad way to discover you have scaled horizontally.
+
+Both halves are safe to repeat. Scheduling is idempotent against the table's
+uniqueness constraint; draining claims each row with `for update skip locked`
+before sending. A missed hour is caught up by the next run, not lost.
+
+**WhatsApp needs an approved template.** A rent reminder is business-initiated,
+and Meta refuses free-form business-initiated messages outside a 24-hour window
+opened by the tenant's own reply (Twilio error 63016). Get a template approved,
+then set `TWILIO_WHATSAPP_CONTENT_SID`. Approval takes days and is a business
+process — no code change makes it unnecessary. SMS has no such restriction.

@@ -1,5 +1,10 @@
 # =============================================================================
-# Render blueprint — Rentroll API
+# Render blueprint — Rentroll
+#
+# TWO services, and the second one is not optional. The web API serves
+# requests; the cron drains the notification queue. Without the cron the
+# reminder ladder is scheduled and never sent — the queue simply grows, which
+# looks like a working system right up until a tenant says nobody told them.
 #
 # No Dockerfile. This is a plain Node 22 service and Render's native runtime
 # builds it directly; a container would add a build step and buy nothing.
@@ -7,35 +12,16 @@
 # Secrets are declared with `sync: false`, which means Render prompts for them
 # once at blueprint apply and never stores them in this file. Nothing secret
 # belongs in here — it is committed.
+#
+# CONFIGURATION IS SHARED THROUGH A GROUP because both services connect to the
+# same database as the same principal and validate the same schema at boot
+# (see env.ts). Declaring the secrets twice would mean entering them twice and
+# — the real risk — rotating them in one place and not the other.
 # =============================================================================
 
-services:
-  - type: web
-    name: rentroll-api
-    runtime: node
-    # eu-west-2 (London) is where the Supabase project lives; Frankfurt is the
-    # nearest Render region. Every request makes several round trips to Postgres
-    # (begin, set_config x5, set local role, the query, commit), so this latency
-    # is multiplied — do not put the service across an ocean from the database.
-    region: frankfurt
-    plan: starter
-    rootDir: server
-    buildCommand: npm ci && npm run build
-    startCommand: npm start
-
-    # /health/live touches nothing. Pointing Render at /health/ready instead
-    # would restart the instance whenever Supabase blips, turning a brief
-    # database outage into a restart storm. See modules/health/routes.ts.
-    healthCheckPath: /health/live
-
+envVarGroups:
+  - name: rentroll-shared
     envVars:
-      - key: NODE_VERSION
-        value: "22"
-      - key: NODE_ENV
-        value: production
-      - key: LOG_LEVEL
-        value: info
-
       # Supavisor SESSION pooler, port 5432:
       #   postgresql://postgres.uuuqeytkdrlibtkpzegq:<password>@aws-1-eu-west-2.pooler.supabase.com:5432/postgres
       #
@@ -45,14 +31,11 @@ services:
       - key: DATABASE_URL
         sync: false
 
-      # Render's starter plan gives one instance. Supabase's session pooler has
-      # a finite client budget shared with every other consumer of this project,
-      # so this stays deliberately small; raise it only alongside the pooler's
-      # max_client_conn.
-      - key: DATABASE_POOL_MAX
-        value: "10"
-      - key: DATABASE_STATEMENT_TIMEOUT_MS
-        value: "15000"
+      # Dashboard -> Project Settings -> Database -> SSL Configuration.
+      # Production refuses to start without it rather than connecting
+      # unverified.
+      - key: DATABASE_SSL_CA
+        sync: false
 
       - key: SUPABASE_URL
         value: https://uuuqeytkdrlibtkpzegq.supabase.co
@@ -68,6 +51,75 @@ services:
       # SUPABASE_JWT_SECRET is absent on purpose, and env.ts refuses to boot if
       # it is set while NODE_ENV=production. Tokens are verified against the
       # project's JWKS endpoint (ES256).
+
+      # --------------------------------------------------- notification transports
+      #
+      # Required in production: env.ts refuses to boot without an email
+      # transport, because the mock provider reports delivery without sending
+      # anything and that would make the notification record untrue.
+      #
+      # Both services carry these because both validate the same schema at
+      # boot, even though only the cron actually sends.
+      - key: RESEND_API_KEY
+        sync: false
+      # A sender Resend has verified for the domain,
+      # e.g. "Ashgrove Estates <rent@ashgroveestates.ng>".
+      - key: NOTIFICATION_EMAIL_FROM
+        sync: false
+
+      # Optional, per market: SMS for the USA, WhatsApp for Nigeria. Omit the
+      # pair entirely to run without them; half-configured is a boot failure.
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_SMS_FROM
+        sync: false
+      - key: TWILIO_WHATSAPP_FROM
+        sync: false
+      # The Content SID of a WhatsApp template Meta has approved. Without one,
+      # business-initiated WhatsApp is refused outside a 24-hour session
+      # window. See lib/notify.ts.
+      - key: TWILIO_WHATSAPP_CONTENT_SID
+        sync: false
+
+services:
+  - type: web
+    name: rentroll-api
+    runtime: node
+    # eu-west-2 (London) is where the Supabase project lives; Frankfurt is the
+    # nearest Render region. Every request makes several round trips to Postgres
+    # (begin, set_config, set local role, the query, commit), so this latency
+    # is multiplied — do not put the service across an ocean from the database.
+    region: frankfurt
+    plan: starter
+    rootDir: server
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+
+    # /health/live touches nothing. Pointing Render at /health/ready instead
+    # would restart the instance whenever Supabase blips, turning a brief
+    # database outage into a restart storm. See modules/health/routes.ts.
+    healthCheckPath: /health/live
+
+    envVars:
+      - fromGroup: rentroll-shared
+
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+
+      # Render's starter plan gives one instance. Supabase's session pooler has
+      # a finite client budget shared with every other consumer of this project,
+      # so this stays deliberately small; raise it only alongside the pooler's
+      # max_client_conn.
+      - key: DATABASE_POOL_MAX
+        value: "10"
+      - key: DATABASE_STATEMENT_TIMEOUT_MS
+        value: "15000"
 
       # Exact origins for the deployed frontend. A wildcard is rejected in
       # production. Update this when the frontend gets its real domain.
@@ -87,3 +139,49 @@ services:
       # lets in-flight transactions commit instead of being severed. See index.ts.
       - key: SHUTDOWN_GRACE_MS
         value: "20000"
+
+  # ---------------------------------------------------------------------------
+  # The notification worker.
+  #
+  # HOURLY, and deliberately not a setInterval inside the API. Two API
+  # instances behind a load balancer would each run the timer, and "why did
+  # that tenant get four reminders" is a bad way to discover you have scaled
+  # horizontally. A cron runs once, wherever it is scheduled.
+  #
+  # Both halves are safe to repeat: scheduling is idempotent against the
+  # table's uniqueness constraint, and draining claims each row with
+  # `for update skip locked` before sending it. A missed hour is caught up by
+  # the next run rather than lost.
+  #
+  # Runs the COMPILED entry point, not tsx: the build has already happened and
+  # a cron should not be typechecking on the way to sending rent reminders.
+  # ---------------------------------------------------------------------------
+  - type: cron
+    name: rentroll-notifications
+    runtime: node
+    region: frankfurt
+    plan: starter
+    rootDir: server
+    schedule: "0 * * * *"
+    buildCommand: npm ci && npm run build
+    startCommand: node dist/jobs/run.js
+
+    envVars:
+      - fromGroup: rentroll-shared
+
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+
+      # The worker opens a handful of connections for a few seconds an hour.
+      # It does not need the API's budget and should not compete for the
+      # pooler's client slots.
+      - key: DATABASE_POOL_MAX
+        value: "4"
+      # A drain pass does more work per statement than a request does, and
+      # nothing is waiting on it.
+      - key: DATABASE_STATEMENT_TIMEOUT_MS
+        value: "60000"
