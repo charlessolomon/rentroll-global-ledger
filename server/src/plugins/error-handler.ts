@@ -2,6 +2,7 @@ import fp from "fastify-plugin";
 import { ZodError } from "zod";
 import { hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
 import { AppError, internal } from "../lib/errors.js";
+import { captureError } from "../lib/observability.js";
 import { env } from "../env.js";
 
 /**
@@ -96,6 +97,17 @@ export const errorHandlerPlugin = fp(
           "request failed",
         );
 
+        // 5xx only. A 403 or a 404 is the system working, and reporting those
+        // buries the real defects under events nobody will read.
+        if (appError.statusCode >= 500) {
+          captureError(appError, {
+            requestId: request.id,
+            userId: request.auth?.id,
+            method: request.method,
+            route: request.routeOptions?.url ?? request.url,
+          });
+        }
+
         return reply.status(appError.statusCode).send({
           error: {
             code: appError.code,
@@ -132,6 +144,13 @@ export const errorHandlerPlugin = fp(
       // ---- anything else is ours, and is a bug
       const wrapped = internal("Unhandled error.", error);
       request.log.error({ err: error }, "unhandled error");
+
+      captureError(error, {
+        requestId: request.id,
+        userId: request.auth?.id,
+        method: request.method,
+        route: request.routeOptions?.url ?? request.url,
+      });
 
       return reply.status(500).send({
         error: {

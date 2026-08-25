@@ -83,6 +83,19 @@ envVarGroups:
       - key: TWILIO_WHATSAPP_CONTENT_SID
         sync: false
 
+      # ------------------------------------------------------ error reporting
+      #
+      # Optional: with no DSN nothing initialises and nothing is sent. Both
+      # services report, and the cron especially — a worker that fails silently
+      # is indistinguishable from one that had nothing to do, and the queue
+      # grows either way.
+      #
+      # Only 5xx and unhandled throws are sent, and every event is scrubbed of
+      # credentials and regulated identifiers before it leaves. See
+      # lib/observability.ts.
+      - key: SENTRY_DSN
+        sync: false
+
 services:
   - type: web
     name: rentroll-api

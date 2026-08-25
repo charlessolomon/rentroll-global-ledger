@@ -88,6 +88,19 @@ const schema = z
      */
     TWILIO_WHATSAPP_CONTENT_SID: z.string().startsWith("HX").optional(),
 
+    /**
+     * ERROR REPORTING. Optional everywhere: with no DSN the SDK is never
+     * initialised and nothing is sent. Not required in production the way the
+     * email transport is, because its absence degrades our visibility rather
+     * than making a record untrue.
+     */
+    SENTRY_DSN: z.string().url().optional(),
+    SENTRY_ENVIRONMENT: z.string().optional(),
+    /** Tracing is off by default; it is the expensive half and the least useful here. */
+    SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
+    /** Set by Render. Ties an event to the commit that deployed it. */
+    RENDER_GIT_COMMIT: z.string().optional(),
+
     CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://127.0.0.1:3000"),
 
     RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),

@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { env } from "./env.js";
 import { closePool, verifyConnection } from "./lib/db.js";
+import { captureError, flushObservability, initObservability } from "./lib/observability.js";
 
 /**
  * Process entrypoint and lifecycle.
@@ -13,6 +14,9 @@ import { closePool, verifyConnection } from "./lib/db.js";
  */
 
 async function main(): Promise<void> {
+  // Before anything that can fail, so a startup failure is reported too.
+  initObservability();
+
   // Fail before accepting traffic rather than surfacing the same failure as a
   // 500 on the first real request.
   await verifyConnection();
@@ -37,6 +41,8 @@ async function main(): Promise<void> {
     try {
       await app.close();
       await closePool();
+      // Anything captured on the way down still has to leave before we exit.
+      await flushObservability();
       app.log.info("shutdown complete");
       process.exit(0);
     } catch (error) {
@@ -54,10 +60,12 @@ async function main(): Promise<void> {
   // from one whose invariants may no longer hold.
   process.on("unhandledRejection", (reason) => {
     app.log.fatal({ err: reason }, "unhandled rejection");
+    captureError(reason, { route: "process:unhandledRejection" });
     void shutdown("unhandledRejection");
   });
   process.on("uncaughtException", (error) => {
     app.log.fatal({ err: error }, "uncaught exception");
+    captureError(error, { route: "process:uncaughtException" });
     void shutdown("uncaughtException");
   });
 

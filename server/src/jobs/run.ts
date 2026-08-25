@@ -1,4 +1,5 @@
 import { closePool } from "../lib/db.js";
+import { captureError, flushObservability, initObservability } from "../lib/observability.js";
 import { drainNotifications, scheduleNotifications } from "./notifications.js";
 
 /**
@@ -21,6 +22,8 @@ import { drainNotifications, scheduleNotifications } from "./notifications.js";
 const mode = process.argv[2] ?? "all";
 
 async function main(): Promise<void> {
+  initObservability();
+
   if (mode !== "drain") {
     const scheduled = await scheduleNotifications();
     console.log(
@@ -38,8 +41,16 @@ async function main(): Promise<void> {
 }
 
 main()
-  .catch((error) => {
+  .catch(async (error) => {
     console.error("notification job failed", error);
+    // A cron that fails silently is indistinguishable from one that had nothing
+    // to do, and the queue grows either way. This is the run that most needs
+    // reporting, so the flush below is not optional: a short-lived process
+    // otherwise exits before the report leaves.
+    captureError(error, { route: `cron:notifications:${mode}` });
     process.exitCode = 1;
   })
-  .finally(() => closePool());
+  .finally(async () => {
+    await closePool();
+    await flushObservability();
+  });
