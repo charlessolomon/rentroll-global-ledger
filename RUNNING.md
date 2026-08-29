@@ -182,10 +182,15 @@ supabase db push --db-url "<DATABASE_URL from server/.env>"
 - Use the **session** pooler (port 5432), never the transaction pooler (6543).
   Each request issues `SET LOCAL ROLE`, and transaction pooling can hand the
   same backend to another client mid-flight.
-- `RESEND_API_KEY` and `NOTIFICATION_EMAIL_FROM` must be set. Production
-  refuses to start without an email transport, because the mock provider
-  reports every message as delivered and sends nothing — which would make the
-  notification record untrue.
+- An email transport must be configured, along with `NOTIFICATION_EMAIL_FROM`:
+  either `RESEND_API_KEY`, or `SMTP_HOST`/`SMTP_USER`/`SMTP_PASSWORD`.
+  Production refuses to start without one, because the mock provider reports
+  every message as delivered and sends nothing — which would make the
+  notification record untrue. Prefer Resend: SMTP cannot tell you whether a
+  message arrived, only that a relay accepted it.
+- `SECRETS_ENCRYPTION_KEY` must be set if agencies are to collect rent online.
+  Gateway credentials are encrypted before storage and there is no plaintext
+  fallback, so without it the connection screen refuses to save anything.
 - Apply the blueprint as a whole. `render.yaml` declares **two** services: the
   web API and the `rentroll-notifications` cron. Without the cron the reminder
   ladder is scheduled and never sent, and the queue grows silently.
