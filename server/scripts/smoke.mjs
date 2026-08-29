@@ -533,6 +533,138 @@ console.log("\nowner — Tolu (external, US-based, owns in Lagos)");
   );
 }
 
+
+// ---------------------------------------------------------------- newer modules
+//
+// WHY THIS SECTION EXISTS.
+//
+// 0019_fillable_documents.sql was never applied — a version collision meant the
+// ledger recorded a different migration under the same timestamp. Every column
+// it adds was missing from the database, and GET /document-templates returned
+// 500 against the live project for two weeks.
+//
+// Nothing caught it. Typecheck cannot: the SQL is a string. The RLS suite tests
+// policies, not these routes. And smoke covered only the modules that existed
+// when smoke was written.
+//
+// So the assertion that matters here is the dullest one available: EVERY READ
+// ANSWERS 200. Not the shape of the payload, not the business rule — just that
+// the route reaches its query and the query matches the schema that is actually
+// deployed. That is the check that was missing, and it is cheap enough to add
+// for every endpoint as soon as it is written.
+
+console.log("\nnewer modules — every read must answer, not 500");
+{
+  const admin = await signIn("adaeze@ashgroveestates.ng");
+  const base = `/v1/organisations/${ORG_ASHGROVE}`;
+
+  const reads = [
+    ["document templates", `${base}/document-templates`],
+    ["documents", `${base}/documents`],
+    ["expense categories", `${base}/expense-categories`],
+    ["expenses", `${base}/expenses`],
+    ["budgets", `${base}/budgets?year=2026`],
+    ["income statement", `${base}/reports/income-statement?from=2026-01-01&to=2026-12-31`],
+    ["rent roll", `${base}/reports/rent-roll`],
+    ["conversations", `${base}/conversations`],
+    ["inspections", `${base}/inspections`],
+    ["notifications", `${base}/notifications`],
+    ["notification health", `${base}/notifications/health`],
+    ["ai drafts", `${base}/ai/drafts`],
+    ["inspection checklists", `/v1/reference/inspection-checklists`],
+  ];
+
+  for (const [name, path] of reads) {
+    const response = await get(admin, path);
+    check(`${name} returns 200`, response.status === 200, `got ${response.status}`);
+  }
+
+  // The specific regression. document_templates is seeded with platform rows,
+  // so an empty list here means the migration has gone missing again.
+  const templates = await get(admin, `${base}/document-templates`);
+  check(
+    "document templates are actually present, not an empty list",
+    (templates.body?.templates ?? []).length > 0,
+    `got ${(templates.body?.templates ?? []).length}`,
+  );
+  check(
+    "a template carries the jurisdiction whose law it is written for",
+    (templates.body?.templates ?? []).every((t) => typeof t.jurisdictionCode === "string"),
+  );
+
+  // A route that rejects a malformed body with 400 has reached its validator.
+  // A 500 here would mean it fell over before that.
+  const preview = await post(admin, `${base}/import/tenancies/preview`, { rows: "not-an-array" });
+  check(
+    "import preview rejects a malformed body with 400, not 500",
+    preview.status === 400,
+    `got ${preview.status}`,
+  );
+
+  // Deliberately NOT calling the AI generation routes. They reach the Supabase
+  // Edge Function, which costs money per call and would make this suite depend
+  // on a third party being up. The drafts list above proves the module is
+  // wired; ai.test.ts covers the formatting.
+}
+
+// ---------------------------------------------------------------- access on newer modules
+//
+// Every module added after the access layer has to obey it too, and that is
+// exactly what nobody re-checks when shipping a feature.
+
+console.log("\nnewer modules — access still applies");
+{
+  const tenant = await signIn("chika.umeh@example.com");
+  const base = `/v1/organisations/${ORG_ASHGROVE}`;
+
+  // A tenant is EXTERNAL. These are internal surfaces and must be refused —
+  // 403 or 404, never 200.
+  const forbiddenToTenant = [
+    ["expenses", `${base}/expenses`],
+    ["budgets", `${base}/budgets?year=2026`],
+    ["income statement", `${base}/reports/income-statement?from=2026-01-01&to=2026-12-31`],
+    ["rent roll", `${base}/reports/rent-roll`],
+    ["ai drafts", `${base}/ai/drafts`],
+  ];
+
+  for (const [name, path] of forbiddenToTenant) {
+    const response = await get(tenant, path);
+    check(
+      `a tenant cannot read ${name}`,
+      response.status === 403 || response.status === 404,
+      `got ${response.status}`,
+    );
+  }
+
+  // A tenant must not reach inspections at all.
+  const tenantInspections = await get(tenant, `${base}/inspections`);
+  check(
+    "a tenant cannot read inspections",
+    tenantInspections.status === 403 || tenantInspections.status === 404,
+    `got ${tenantInspections.status}`,
+  );
+
+  // But a tenant MAY read the notifications sent to them. That is deliberate —
+  // notifications/routes.ts says so — and RLS decides which rows. Asserted here
+  // so the intent is not "tidied away" by someone adding a user-class gate.
+  const tenantNotifications = await get(tenant, `${base}/notifications`);
+  check(
+    "a tenant CAN read their own notification history, by design",
+    tenantNotifications.status === 200,
+    `got ${tenantNotifications.status}`,
+  );
+
+  // Viewing inspections is gated on inspection.record, and the demo agent role
+  // does not hold it — so 404 here is the access layer working, not a bug.
+  const scoped = await signIn("segun@ashgroveestates.ng");
+  const agentInspections = await get(scoped, `${base}/inspections`);
+  check(
+    "a role without inspection.record gets 404, not 403 — absent, not hidden",
+    agentInspections.status === 404,
+    `got ${agentInspections.status}`,
+  );
+}
+
 // ---------------------------------------------------------------- cross-org
 
 console.log("\ncross-organisation isolation");

@@ -6,6 +6,7 @@ import { contextFrom } from "../../lib/request-context.js";
 import {
   loadOrgContext,
   requireInScope,
+  requireInternal,
   requirePermission,
   requireVisibility,
 } from "../../lib/access.js";
@@ -63,6 +64,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
+        requireInternal(context);
         requireVisibility(context, "payment.view");
 
         const { rows } = await client.query(
@@ -165,6 +167,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
+        requireInternal(context);
         requireVisibility(context, "payment.view");
 
         // RLS does the filtering. The predicates here are the caller's own
@@ -496,6 +499,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
+        requireInternal(context);
         requireVisibility(context, "payment.view");
 
         // Received, via allocations, so a part payment counts for exactly what
@@ -590,6 +594,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
+        requireInternal(context);
         requireVisibility(context, "tenancy.view");
 
         const { rows } = await client.query(
@@ -687,6 +692,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
+        requireInternal(context);
         requireVisibility(context, "payment.view");
 
         // The planned figure and the actual, side by side. Computed together

@@ -282,6 +282,29 @@ export function isInternal(context: OrgContext): boolean {
 }
 
 /**
+ * Refuses anyone who is not staff of the organisation.
+ *
+ * A PERMISSION IS NOT A USER CLASS, and conflating them is how a management
+ * report ends up in a tenant's hands. `payment.view` and `tenancy.view` are
+ * held by tenants and owners too — they must be, to see their own payments and
+ * their own tenancy — so gating the organisation's expense ledger, rent roll,
+ * income statement or notification log on those permissions alone lets an
+ * external user reach an internal surface. Row-level security then narrows the
+ * result to what they may see, which is why nothing looked wrong: the rent roll
+ * came back scoped to the tenant's own building rather than empty.
+ *
+ * That is one layer doing two layers' work. This is the missing one.
+ *
+ * 404 rather than 403, like every other visibility refusal here: an external
+ * user should not learn that an internal report exists.
+ */
+export function requireInternal(context: OrgContext): void {
+  if (!isInternal(context)) {
+    throw notFound("Record");
+  }
+}
+
+/**
  * Renders a permission as a phrase for an error message: 'payment.void'
  * becomes 'void a payment'. Better than echoing the raw string at a user.
  */
