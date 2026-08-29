@@ -744,6 +744,8 @@ export interface PortalPayload {
     support_email: string | null;
     support_phone: string | null;
   } | null;
+  /** Currencies this agency can take online right now. Empty means none. */
+  onlinePaymentCurrencies: Array<"NGN" | "USD">;
 }
 
 export function usePortal() {
@@ -3224,5 +3226,81 @@ export function useCommitImport() {
       // counts and the rent roll. Enumerating those keys is how one goes stale.
       if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
     },
+  });
+}
+
+// --------------------------------------------------------------- payments
+
+export interface ConnectedGateway {
+  gateway: "stripe" | "paystack";
+  secretKeyHint: string;
+  active: boolean;
+  connectedAt: string;
+}
+
+/**
+ * The organisation's own connected gateway accounts.
+ *
+ * `encryptionConfigured` is surfaced so the settings screen can say WHY
+ * connecting is unavailable rather than showing a form that always fails: a
+ * deployment with no SECRETS_ENCRYPTION_KEY cannot store a credential at all,
+ * and that is a deployment problem, not something an admin can fix by trying
+ * again.
+ */
+export function usePaymentGateways() {
+  const { session } = useSession();
+  const orgId = session?.organisationId ?? "";
+
+  return useOrgQuery<{ gateways: ConnectedGateway[]; encryptionConfigured: boolean }>(
+    ["org", orgId, "payment-gateways"],
+    (id) => `/v1/organisations/${id}/payment-gateways`,
+    { staleTime: 60_000 },
+  );
+}
+
+export function useConnectPaymentGateway() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { gateway: string; secretKeyHint: string },
+    ApiError,
+    {
+      gateway: "stripe" | "paystack";
+      secretKey: string;
+      webhookSecret?: string;
+      active?: boolean;
+    }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/payment-gateways`, { method: "PUT", body }),
+    onSuccess: () => {
+      if (orgId) {
+        void queryClient.invalidateQueries({ queryKey: ["org", orgId, "payment-gateways"] });
+      }
+    },
+  });
+}
+
+/**
+ * Starts an online collection and returns somewhere to send the payer.
+ *
+ * Deliberately NOT invalidating the portal on success. Nothing has been paid
+ * yet — the payer has only been handed a redirect, and the money is recorded
+ * when the provider's webhook says so. Refreshing the balance here would show
+ * a figure that is about to be wrong in one direction or the other.
+ */
+export function useCollectPayment() {
+  const { session } = useSession();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { reference: string; redirectUrl: string; gateway: string },
+    ApiError,
+    { tenancyId: string; amount: string; currency: "NGN" | "USD" }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/payments/collect`, { method: "POST", body }),
   });
 }

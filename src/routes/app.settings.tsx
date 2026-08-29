@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PaymentGatewayPanel } from "@/components/settings/PaymentGatewayPanel";
 import {
   useAiSettings,
   useJurisdictions,
@@ -121,6 +122,7 @@ function SettingsPage() {
               <TabsTrigger value="organisation">Organisation</TabsTrigger>
               <TabsTrigger value="licence">Licence</TabsTrigger>
               <TabsTrigger value="notifications">Notifications</TabsTrigger>
+              <TabsTrigger value="payments">Payments</TabsTrigger>
               <TabsTrigger value="ai">AI</TabsTrigger>
               <TabsTrigger value="jurisdictions">Jurisdictions</TabsTrigger>
             </TabsList>
@@ -134,6 +136,9 @@ function SettingsPage() {
           </TabsContent>
           <TabsContent value="notifications" className="mt-5">
             <NotificationsPanel />
+          </TabsContent>
+          <TabsContent value="payments" className="mt-5">
+            <PaymentGatewayPanel />
           </TabsContent>
           <TabsContent value="ai" className="mt-5">
             <AiPanel />

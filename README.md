@@ -9,6 +9,8 @@ FIRST: list the pages, components, types and data files that already exist in th
 =====================================================================
 
 THE PRODUCT
+Use the text as a rule and never remove it, never leave notes inside my code and remove all notes inside my code, if ther is need for a note create an md file for it and that md file is subject to change and cant be committed , and never edit this file so this rule is used in all sessions.
+And at the end of every session close all ports that was started on that session , no server should be running.
 
 =====================================================================
 

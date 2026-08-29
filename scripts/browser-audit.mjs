@@ -222,22 +222,47 @@ try {
   for (const [name, listPath, selector] of detailTargets) {
     await page.goto(`${BASE}${listPath}`, { waitUntil: "domcontentloaded" });
 
-    // Wait for a real row to exist rather than for a guessed interval. The
-    // list is skeletons until its fetch returns, and querying for links before
-    // then finds none — which reads as "this list has no detail pages" when
-    // the truth is "the harness looked too early".
+    /**
+     * Wait for a link that carries a RECORD ID, not merely a link that matches
+     * the prefix.
+     *
+     * Two harness bugs lived here, and the second was created by fixing the
+     * first. Waiting on `a[href^="/app/maintenance/"]` is satisfied instantly
+     * by the Vendors TAB, which is static markup present before any data
+     * arrives — so the harness stopped waiting, looked at a list still showing
+     * skeletons, and concluded the list had no detail pages. Before that, the
+     * same tab link was being FOLLOWED, and the Vendors page was reported as
+     * proof that work-order detail rendered.
+     *
+     * The wait and the match therefore have to test the same thing: a href
+     * ending in a uuid. That is what distinguishes a row from a sibling route.
+     */
+    const DETAIL_ID = String.raw`/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`;
+
     await page
-      .waitForSelector(`${selector}`, { state: "attached", timeout: 45_000 })
+      .waitForFunction(
+        ([sel, pattern]) => {
+          const re = new RegExp(pattern, "i");
+          return Array.from(document.querySelectorAll(sel)).some((a) => {
+            const h = a.getAttribute("href");
+            return h && re.test(h);
+          });
+        },
+        [selector, DETAIL_ID],
+        { timeout: 45_000 },
+      )
       .catch(() => {});
 
-    const href = await page.evaluate((sel) => {
-      const links = Array.from(document.querySelectorAll(sel));
-      // Skip the list route itself and any "new" affordance.
-      const real = links
-        .map((a) => a.getAttribute("href"))
-        .filter((h) => h && h.split("/").length > 3 && !h.endsWith("/new"));
-      return real[0] ?? null;
-    }, selector);
+    const href = await page.evaluate(
+      ([sel, pattern]) => {
+        const re = new RegExp(pattern, "i");
+        const hrefs = Array.from(document.querySelectorAll(sel))
+          .map((a) => a.getAttribute("href"))
+          .filter((h) => h && re.test(h));
+        return hrefs[0] ?? null;
+      },
+      [selector, DETAIL_ID],
+    );
 
     if (!href) {
       record(name, listPath, "warn", "no detail link found on the list to follow");

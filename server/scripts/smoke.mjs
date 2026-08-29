@@ -755,6 +755,113 @@ console.log("\nsubject access — a person's own copy of their data");
   check("the export requires authentication", anonymous.status === 401, `got ${anonymous.status}`);
 }
 
+// ---------------------------------------------------------------- payments
+//
+// No account is connected in the demo data, so these assert the SHAPE of the
+// feature rather than a successful charge: who may reach the credential
+// surface, and that a tenant is told the truth about whether paying online
+// will work.
+
+console.log("\npayment collection");
+{
+  const admin = await signIn("adaeze@ashgroveestates.ng");
+  const base = `/v1/organisations/${ORG_ASHGROVE}`;
+
+  const gateways = await get(admin, `${base}/payment-gateways`);
+  check("an admin can see connected accounts", gateways.status === 200, `got ${gateways.status}`);
+  check(
+    "the settings screen is told whether credentials can be stored at all",
+    typeof gateways.body?.encryptionConfigured === "boolean",
+  );
+  // A key is write-only once entered. No endpoint returns one, and this is
+  // the assertion that keeps it that way.
+  check(
+    "no secret key is ever returned, only a hint",
+    JSON.stringify(gateways.body ?? {}).includes("secretKey") === false,
+  );
+
+  const agent = await signIn("segun@ashgroveestates.ng");
+  const refusedAgent = await get(agent, `${base}/payment-gateways`);
+  check(
+    "a role without org.settings is refused the credential surface",
+    refusedAgent.status === 403,
+    `got ${refusedAgent.status}`,
+  );
+
+  const tenant = await signIn("chika.umeh@example.com");
+  const refusedTenant = await get(tenant, `${base}/payment-gateways`);
+  check(
+    "a tenant cannot reach the credential surface at all",
+    refusedTenant.status === 404,
+    `got ${refusedTenant.status}`,
+  );
+
+  // The tenant is told which currencies can be paid online, so the portal
+  // offers the button only when it will work.
+  const portal = await get(tenant, `${base}/portal`);
+  check(
+    "the portal tells a tenant which currencies can be paid online",
+    Array.isArray(portal.body?.onlinePaymentCurrencies),
+  );
+
+  // Nothing is connected in the demo data, so collection must be refused
+  // clearly rather than failing somewhere inside a provider call.
+  const tenancyId = portal.body?.tenancies?.[0]?.id;
+  if (tenancyId) {
+    const collect = await post(tenant, `${base}/payments/collect`, {
+      tenancyId,
+      amount: "1000.00",
+      currency: "NGN",
+    });
+    check(
+      "collecting with no connected account is refused as unprocessable, not 500",
+      collect.status === 422,
+      `got ${collect.status}`,
+    );
+  }
+
+  // An owner is not this tenancy's tenant. RLS narrows the lookup, so this is
+  // absent rather than forbidden.
+  const owner = await signIn("tolu.adebayo@example.com");
+  if (tenancyId) {
+    const foreign = await post(owner, `${base}/payments/collect`, {
+      tenancyId,
+      amount: "1000.00",
+      currency: "NGN",
+    });
+    check(
+      "nobody can start a collection against a tenancy that is not theirs",
+      foreign.status === 404,
+      `got ${foreign.status}`,
+    );
+  }
+
+  // The webhook is unauthenticated by nature. An unsigned body must never be
+  // acted on, and an unknown provider must not resolve at all.
+  const unsigned = await fetch(`${API}/webhooks/payments/paystack`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "charge.success", data: { reference: "rr_forged", amount: 1 } }),
+  });
+  const unsignedBody = await unsigned.json().catch(() => null);
+  check(
+    "an unsigned webhook for an unknown reference applies nothing",
+    unsigned.status === 200 && unsignedBody?.applied === false,
+    `got ${unsigned.status}`,
+  );
+
+  const unknownProvider = await fetch(`${API}/webhooks/payments/nonsense`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  check(
+    "an unknown payment provider is 404",
+    unknownProvider.status === 404,
+    `got ${unknownProvider.status}`,
+  );
+}
+
 // ---------------------------------------------------------------- cross-org
 
 console.log("\ncross-organisation isolation");

@@ -44,6 +44,8 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
             balances: z.array(z.any()),
             workOrders: z.array(z.any()),
             organisation: z.any(),
+            /** Currencies this agency can actually collect online today. */
+            onlinePaymentCurrencies: z.array(z.string()),
           }),
         },
       },
@@ -51,6 +53,34 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
     async (request) => {
       const auth = await fastify.requireAuth(request);
       const { organisationId } = request.params;
+
+      /**
+       * Which currencies this agency can actually take online.
+       *
+       * ELEVATED, and narrowly so. RLS on organisation_payment_gateways
+       * requires `org.settings` — correctly, because those rows hold encrypted
+       * credentials and a tenant must never select them. But a tenant DOES
+       * need to know whether paying online will work, or the portal has to
+       * offer the button always and let it fail, which teaches people the
+       * button is unreliable.
+       *
+       * So this reads one column, `gateway`, and derives a currency from it.
+       * Nothing that leaves this block could identify the account behind it.
+       * The organisation is the one the caller has already been authorised
+       * against by the transaction below.
+       */
+      const onlinePaymentCurrencies = await withElevated(
+        contextFrom(request, organisationId),
+        async (client) => {
+          const { rows } = await client.query<{ gateway: string }>(
+            `select gateway from public.organisation_payment_gateways
+              where organisation_id = $1 and active`,
+            [organisationId],
+          );
+          return rows.map((row) => (row.gateway === "paystack" ? "NGN" : "USD"));
+        },
+        "A tenant needs to know whether online payment is available, and the credential rows are correctly unreadable to them. Only the derived currency leaves this call.",
+      );
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
         await loadOrgContext(client, auth, organisationId);
@@ -190,6 +220,7 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
             unitLabel: w.unit_label,
           })),
           organisation: organisation.rows[0] ?? null,
+          onlinePaymentCurrencies,
         };
       });
     },

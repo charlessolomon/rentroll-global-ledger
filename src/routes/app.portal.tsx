@@ -35,7 +35,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useJurisdiction, usePortal, useReceipt, useReportProblem } from "@/lib/queries";
+import {
+  useCollectPayment,
+  useJurisdiction,
+  usePortal,
+  useReceipt,
+  useReportProblem,
+} from "@/lib/queries";
 import { TenantMessages } from "@/components/messages/TenantMessages";
 import { formatDate } from "@/lib/portfolio";
 import { formatDecimal } from "@/lib/money";
@@ -376,6 +382,8 @@ function TenantPortal() {
         onOpenChange={setPaying}
         organisation={organisation}
         balances={balances}
+        tenancyId={tenancy?.id ?? null}
+        onlineCurrencies={data?.onlinePaymentCurrencies ?? []}
       />
     </AppShell>
   );
@@ -621,15 +629,34 @@ function HowToPayDialog({
   onOpenChange,
   organisation,
   balances,
+  tenancyId,
+  onlineCurrencies,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   organisation:
     { name: string; support_email: string | null; support_phone: string | null } | null | undefined;
   balances: Array<{ currency: "NGN" | "USD"; outstanding: string }>;
+  tenancyId: string | null;
+  onlineCurrencies: Array<"NGN" | "USD">;
 }) {
   const agent = organisation?.name ?? "your agent";
   const owing = balances.filter((balance) => Number(balance.outstanding) > 0);
+  const collect = useCollectPayment();
+
+  /**
+   * Sending the payer to the provider is a full page navigation, not a fetch.
+   * The hosted page has to own the address bar so the padlock and the domain
+   * the payer is trusting are the provider's own — which is also the only
+   * thing standing between a tenant and a convincing fake payment screen.
+   */
+  function payOnline(currency: "NGN" | "USD", amount: string) {
+    if (!tenancyId) return;
+    collect.mutate(
+      { tenancyId, amount, currency },
+      { onSuccess: (result) => window.location.assign(result.redirectUrl) },
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -659,6 +686,46 @@ function HowToPayDialog({
           ) : (
             <p className="text-sm">You are up to date. Nothing is outstanding.</p>
           )}
+
+          {/* ONLINE, where the agency has connected an account for that
+              currency. Offered only when it will actually work: a button that
+              sometimes fails teaches people not to trust the button. */}
+          {owing
+            .filter((balance) => onlineCurrencies.includes(balance.currency))
+            .map((balance) => (
+              <Button
+                key={`pay-${balance.currency}`}
+                className="h-11 w-full"
+                disabled={collect.isPending}
+                onClick={() => payOnline(balance.currency, balance.outstanding)}
+              >
+                {collect.isPending ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Wallet className="mr-1.5 h-4 w-4" />
+                )}
+                Pay {formatDecimal(balance.outstanding, balance.currency)} online
+              </Button>
+            ))}
+
+          {collect.isError ? (
+            <p className="text-sm text-destructive">
+              {collect.error.message} Nothing has been charged.
+            </p>
+          ) : null}
+
+          {owing.some((balance) => onlineCurrencies.includes(balance.currency)) ? (
+            <p className="text-xs text-muted-foreground">
+              You will be taken to {agent}&rsquo;s payment provider. Your receipt appears here once
+              they confirm the payment — which can take a few minutes for a bank transfer.
+            </p>
+          ) : null}
+
+          <p className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
+            {owing.some((balance) => onlineCurrencies.includes(balance.currency))
+              ? "Or pay directly"
+              : "How to pay"}
+          </p>
 
           <ol className="list-decimal space-y-2 pl-5 text-sm">
             <li>

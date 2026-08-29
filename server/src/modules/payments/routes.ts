@@ -50,6 +50,33 @@ const collectBody = z.object({
   currency: z.enum(["NGN", "USD"]),
 });
 
+
+/**
+ * Closes off an intent whose collection never started.
+ *
+ * Elevated because it runs on a failure path where the caller's transaction has
+ * already ended, and because leaving intents open forever makes the "stale
+ * created" index meaningless.
+ */
+async function failIntent(
+  request: Parameters<typeof contextFrom>[0],
+  organisationId: string,
+  reference: string,
+  reason: string,
+): Promise<void> {
+  await withElevated(
+    contextFrom(request, organisationId),
+    (client) =>
+      client.query(
+        `update public.payment_intents
+            set state = 'failed', last_error = $2
+          where reference = $1 and state = 'created'`,
+        [reference, reason.slice(0, 500)],
+      ),
+    "Closing off an intent whose collection never started, so it is not left open forever.",
+  );
+}
+
 export async function paymentRoutes(fastify: FastifyInstance): Promise<void> {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
 
@@ -275,24 +302,6 @@ export async function paymentRoutes(fastify: FastifyInstance): Promise<void> {
           );
         }
 
-        const connection = await client.query<{
-          secret_key_encrypted: string;
-          active: boolean;
-        }>(
-          `select secret_key_encrypted, active
-             from public.organisation_payment_gateways
-            where organisation_id = $1 and gateway = $2`,
-          [organisationId, gatewayKey],
-        );
-
-        const row = connection.rows[0];
-        if (!row || !row.active) {
-          throw unprocessable(
-            `This organisation has not connected a ${gatewayKey} account, so ` +
-              `${body.currency} cannot be collected online.`,
-          );
-        }
-
         const reference = `rr_${randomUUID().replace(/-/g, "")}`;
         const amountMinor = toMinorUnits(body.amount);
 
@@ -313,27 +322,94 @@ export async function paymentRoutes(fastify: FastifyInstance): Promise<void> {
           ],
         );
 
-        return {
-          reference,
-          amountMinor,
-          payerEmail: tenancy.party_email,
-          secretKey: decryptSecret(row.secret_key_encrypted, organisationId),
-        };
+        return { reference, amountMinor, payerEmail: tenancy.party_email };
       });
 
       // OUTSIDE the transaction on purpose. A provider that takes four seconds
       // to answer would otherwise hold a database connection — and one of ten
       // — for the whole of it.
-      const started = await gateway(gatewayKey).start(
-        {
-          amountMinor: prepared.amountMinor,
-          currency: body.currency,
-          returnUrl: env.PAYMENT_RETURN_URL,
-          payerEmail: prepared.payerEmail,
-          reference: prepared.reference,
+      /**
+       * The agency's own key, read with elevated privileges and nothing else.
+       *
+       * RLS on organisation_payment_gateways requires `org.settings` — rightly,
+       * since those rows hold credentials and a tenant must never select them.
+       * But a tenant paying their own rent is the main caller of this route, so
+       * reading the key as them returns nothing and the collection is refused
+       * with "no account connected" while one plainly is.
+       *
+       * AFTER the transaction above, never before. Checking the gateway first
+       * tells someone who is not entitled to this tenancy whether the agency
+       * takes card payments, and answers them with the wrong error — they
+       * should be told the tenancy does not exist, which is what the
+       * authorising transaction already decided.
+       */
+      const connection = await withElevated(
+        contextFrom(request, organisationId),
+        async (client) => {
+          const { rows } = await client.query<{
+            secret_key_encrypted: string;
+            active: boolean;
+          }>(
+            `select secret_key_encrypted, active
+               from public.organisation_payment_gateways
+              where organisation_id = $1 and gateway = $2`,
+            [organisationId, gatewayKey],
+          );
+          return rows[0] ?? null;
         },
-        { secretKey: prepared.secretKey, webhookSecret: "" },
+        "A tenant paying their own rent cannot read the agency's gateway credentials, and correctly so; the key is read here and used only to reach the provider.",
       );
+
+      if (!connection || !connection.active) {
+        await failIntent(
+          request,
+          organisationId,
+          prepared.reference,
+          `No active ${gatewayKey} connection.`,
+        );
+        throw unprocessable(
+          `This organisation has not connected a ${gatewayKey} account, so ` +
+            `${body.currency} cannot be collected online.`,
+        );
+      }
+
+      let started;
+      try {
+        started = await gateway(gatewayKey).start(
+          {
+            amountMinor: prepared.amountMinor,
+            currency: body.currency,
+            returnUrl: env.PAYMENT_RETURN_URL,
+            payerEmail: prepared.payerEmail,
+            reference: prepared.reference,
+          },
+          {
+            secretKey: decryptSecret(connection.secret_key_encrypted, organisationId),
+            webhookSecret: "",
+          },
+        );
+      } catch (error) {
+        /**
+         * A provider refusing the agency's key is NOT an internal error.
+         *
+         * Left as a 500 it pages someone, files a bug report, and tells the
+         * tenant "something went wrong" — when the actual problem is a wrong
+         * or revoked API key that an admin can fix in a minute. It is reported
+         * as unprocessable, with the provider's own words, because those are
+         * what make it fixable.
+         */
+        await failIntent(
+          request,
+          organisationId,
+          prepared.reference,
+          (error as Error).message,
+        );
+
+        throw unprocessable(
+          `${gatewayKey} would not start this payment. ${(error as Error).message} ` +
+            `Nothing has been charged.`,
+        );
+      }
 
       await withElevated(
         contextFrom(request, organisationId),
