@@ -115,6 +115,20 @@ const schema = z
      * the mock, whose name is written onto every identity_verifications row, so
      * a mock check can never be mistaken for a real one when read back.
      */
+    /**
+     * Master key for secrets this service holds ON BEHALF OF an organisation —
+     * currently their payment gateway credentials. Base64 of 32 random bytes:
+     *
+     *   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+     *
+     * ROTATING IT ORPHANS EVERY STORED CREDENTIAL. They are re-entered, not
+     * recovered, which is the correct behaviour but has to be planned for.
+     */
+    SECRETS_ENCRYPTION_KEY: z.string().min(40).optional(),
+
+    /** Where a payer is returned after paying. The frontend's own origin. */
+    PAYMENT_RETURN_URL: z.string().url().optional(),
+
     SMILE_PARTNER_ID: z.string().min(3).optional(),
     SMILE_API_KEY: z.string().min(20).optional(),
     /**

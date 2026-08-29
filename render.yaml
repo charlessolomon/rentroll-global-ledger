@@ -99,6 +99,23 @@ envVarGroups:
       - key: TWILIO_WHATSAPP_CONTENT_SID
         sync: false
 
+      # -------------------------------------------------- online rent collection
+      #
+      # Each organisation connects its OWN Stripe or Paystack account, so no
+      # provider credential belongs here. This key encrypts the ones they
+      # enter — they are not ours to lose, and a database dump must yield
+      # ciphertext.
+      #
+      #   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+      #
+      # ROTATING IT ORPHANS EVERY STORED CREDENTIAL: agencies re-enter them
+      # from their provider dashboard rather than recovering them.
+      - key: SECRETS_ENCRYPTION_KEY
+        sync: false
+      # The deployed frontend's origin — where a payer lands after paying.
+      - key: PAYMENT_RETURN_URL
+        sync: false
+
       # ------------------------------------------------- identity verification
       #
       # Smile Identity, for NIN checks against NIMC. Optional: unset falls back
