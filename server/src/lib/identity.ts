@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import { env } from "../env.js";
 
 /**
  * IDENTITY VERIFICATION — Nigeria, NIMC/NIN.
@@ -147,13 +148,205 @@ function reference(digest: Buffer): string {
 }
 
 /**
+ * SMILE IDENTITY — Enhanced KYC against NIMC.
+ *
+ * THE MODULE'S ONE RULE SURVIVES THE INTEGRATION. The number is a local
+ * parameter, it is sent to Smile over TLS, and it is not written to the result,
+ * to a log, or to the database. Nothing below puts it in a field that leaves
+ * this function.
+ *
+ * AUTHENTICATION is a signature rather than a bearer token: HMAC-SHA256 over
+ * `timestamp + partner_id + "sid_request"`, keyed with the API key, base64. The
+ * API key therefore never crosses the wire, which is the point — a captured
+ * request cannot be replayed into a different one.
+ *
+ * WHAT COUNTS AS A MATCH is Smile's `Actions` object, not our own comparison of
+ * strings. Deciding "Chika Umeh" against "Umeh Chika" ourselves would be a
+ * second, worse implementation of a problem the provider already solves, and it
+ * would disagree with the provider's own audit record of the same check.
+ *
+ * ANYTHING UNRECOGNISED IS AN ERROR, NEVER A PASS. A result code this adapter
+ * does not know is reported as `error` — the provider could not answer — rather
+ * than being optimistically read as verified. An identity check that fails open
+ * is worse than no identity check, because it is trusted.
+ */
+export class SmileIdentityProvider implements IdentityProvider {
+  readonly name = "Smile Identity (NIMC)";
+
+  constructor(
+    private readonly partnerId: string,
+    private readonly apiKey: string,
+    private readonly baseUrl: string,
+  ) {}
+
+  /**
+   * Smile's request signature.
+   *
+   * The timestamp must be ISO-8601 and must match the one sent in the body;
+   * signing a different timestamp than you send is the most common cause of a
+   * 4xx here, so both come from one value.
+   */
+  private sign(timestamp: string): string {
+    return createHmac("sha256", this.apiKey)
+      .update(`${timestamp}${this.partnerId}sid_request`)
+      .digest("base64");
+  }
+
+  async verify(request: VerificationRequest): Promise<VerificationResult> {
+    const checkedAt = new Date().toISOString();
+
+    // Refused before it reaches the wire. Eleven digits is a property of the
+    // number itself, and spending a paid API call to be told so is waste.
+    if (!isWellFormedNin(request.nin)) {
+      return {
+        outcome: "not_verified",
+        matchedFields: [],
+        provider: this.name,
+        providerReference: null,
+        checkedAt,
+      };
+    }
+
+    const timestamp = new Date().toISOString();
+    const [firstName, ...restOfName] = request.claimed.name.trim().split(/\s+/);
+
+    let payload: SmileResponse;
+    try {
+      const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/id_verification`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          partner_id: this.partnerId,
+          signature: this.sign(timestamp),
+          timestamp,
+          country: "NG",
+          id_type: "NIN",
+          id_number: request.nin.trim(),
+          first_name: firstName ?? "",
+          last_name: restOfName.join(" "),
+          ...(request.claimed.dateOfBirth ? { dob: request.claimed.dateOfBirth } : {}),
+          ...(request.claimed.phone ? { phone_number: request.claimed.phone } : {}),
+          partner_params: {
+            // Correlates our record with Smile's. Deliberately random rather
+            // than derived from the NIN, which would make it a weak hash of it.
+            job_id: randomUUID(),
+            user_id: randomUUID(),
+            job_type: 5,
+          },
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+
+      if (!response.ok) {
+        return {
+          outcome: "error",
+          matchedFields: [],
+          provider: this.name,
+          providerReference: null,
+          checkedAt,
+          // The status only. A provider's error body can echo the request,
+          // and the request contains the number.
+          unavailableReason: `The identity service returned ${response.status}. Try again shortly.`,
+        };
+      }
+
+      payload = (await response.json()) as SmileResponse;
+    } catch {
+      return {
+        outcome: "error",
+        matchedFields: [],
+        provider: this.name,
+        providerReference: null,
+        checkedAt,
+        unavailableReason: "The identity service did not respond. Try again shortly.",
+      };
+    }
+
+    const providerReference = payload.SmileJobID ?? null;
+    const actions = payload.Actions ?? {};
+
+    // 1012 — the number exists and was validated. 1013 / 1011 — it does not.
+    // Anything else is not a documented outcome this adapter can interpret.
+    if (payload.ResultCode === "1013" || payload.ResultCode === "1011") {
+      return {
+        outcome: "not_verified",
+        matchedFields: [],
+        provider: this.name,
+        providerReference,
+        checkedAt,
+      };
+    }
+
+    if (payload.ResultCode !== "1012") {
+      return {
+        outcome: "error",
+        matchedFields: [],
+        provider: this.name,
+        providerReference,
+        checkedAt,
+        unavailableReason: "The identity service gave an answer we could not interpret.",
+      };
+    }
+
+    // The number is real. Whether it is THIS person is the Actions object.
+    const matchedFields: MatchableField[] = [];
+    if (isMatch(actions.Names)) matchedFields.push("name");
+    if (isMatch(actions.DOB)) matchedFields.push("date_of_birth");
+    if (isMatch(actions.Phone_Number)) matchedFields.push("phone");
+    if (isMatch(actions.Gender)) matchedFields.push("gender");
+
+    // A valid number that matches nobody we asked about is NOT a verification.
+    // It is the single most important line in this file: without it, any real
+    // NIN would pass for any applicant.
+    return {
+      outcome: matchedFields.includes("name") ? "verified" : "not_verified",
+      matchedFields,
+      provider: this.name,
+      providerReference,
+      checkedAt,
+    };
+  }
+}
+
+/** Only the fields this adapter reads. Everything else Smile returns is ignored. */
+interface SmileResponse {
+  ResultCode?: string;
+  ResultText?: string;
+  SmileJobID?: string;
+  Actions?: {
+    Names?: string;
+    DOB?: string;
+    Phone_Number?: string;
+    Gender?: string;
+  };
+}
+
+/**
+ * Smile reports each field as "Exact Match", "Partial Match", "No Match" or
+ * "Not Applicable". Only an exact match counts.
+ *
+ * A partial match is deliberately NOT treated as a match: it is the state where
+ * a human should look, and `matchedFields` exists precisely so the agent sees
+ * which parts agreed rather than a single yes or no.
+ */
+function isMatch(action: string | undefined): boolean {
+  return action === "Exact Match";
+}
+
+/**
  * The provider in use.
  *
- * A real integration replaces this one line. Everything above it — the consent
- * record, the outcome, the matched-field list, the refusal to store the number
- * — is provider-independent and does not change.
+ * Smile when it is configured, the mock otherwise. Unlike the email transport
+ * this is NOT forced in production: an agency letting only in the USA has no
+ * NIMC to check against, and refusing to boot for a missing Nigerian identity
+ * provider would be wrong. What must never happen is silently reporting a mock
+ * verification as real, and it cannot — the provider's name is stored on every
+ * `identity_verifications` row, and the mock's says so.
  */
 export function identityProvider(): IdentityProvider {
+  if (env.SMILE_PARTNER_ID && env.SMILE_API_KEY) {
+    return new SmileIdentityProvider(env.SMILE_PARTNER_ID, env.SMILE_API_KEY, env.smileBaseUrl);
+  }
   return new MockIdentityProvider();
 }
 

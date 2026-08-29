@@ -99,6 +99,19 @@ envVarGroups:
       - key: TWILIO_WHATSAPP_CONTENT_SID
         sync: false
 
+      # ------------------------------------------------- identity verification
+      #
+      # Smile Identity, for NIN checks against NIMC. Optional: unset falls back
+      # to the mock, whose name is recorded on every verification row so it can
+      # never be mistaken for a real check. Set SMILE_ENVIRONMENT to
+      # "production" only when you intend to bill real KYC calls.
+      - key: SMILE_PARTNER_ID
+        sync: false
+      - key: SMILE_API_KEY
+        sync: false
+      - key: SMILE_ENVIRONMENT
+        value: sandbox
+
       # ------------------------------------------------ step-up authentication
       #
       # Requires a second factor for payment.void, user.invite, fee_rules.edit

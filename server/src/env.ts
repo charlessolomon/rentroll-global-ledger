@@ -108,6 +108,23 @@ const schema = z
      * than making a record untrue.
      */
     /**
+     * SMILE IDENTITY — NIN verification against NIMC, for Nigerian applicants.
+     *
+     * Optional, and deliberately not forced in production: an agency letting
+     * only in the USA has no NIMC to check against. Unconfigured falls back to
+     * the mock, whose name is written onto every identity_verifications row, so
+     * a mock check can never be mistaken for a real one when read back.
+     */
+    SMILE_PARTNER_ID: z.string().min(3).optional(),
+    SMILE_API_KEY: z.string().min(20).optional(),
+    /**
+     * Sandbox until proven otherwise. Getting this backwards in the safe
+     * direction costs a failed test; getting it backwards the other way means
+     * billing real KYC calls against test data.
+     */
+    SMILE_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
+
+    /**
      * STEP-UP AUTHENTICATION for the four irreversible or privilege-granting
      * actions (see lib/access.ts). Defaults ON in production: a security
      * control that ships disabled is one that is never enabled.
@@ -157,6 +174,10 @@ const schema = z
     corsAllowedOrigins: csv(raw.CORS_ALLOWED_ORIGINS),
     jwtIssuer: raw.SUPABASE_JWT_ISSUER ?? `${raw.SUPABASE_URL.replace(/\/$/, "")}/auth/v1`,
     jwksUri: new URL(`${raw.SUPABASE_URL.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`),
+    smileBaseUrl:
+      raw.SMILE_ENVIRONMENT === "production"
+        ? "https://api.smileidentity.com/v1"
+        : "https://testapi.smileidentity.com/v1",
   }))
   .superRefine((config, ctx) => {
     if (config.isProduction && config.corsAllowedOrigins.includes("*")) {
@@ -234,6 +255,16 @@ const schema = z
           "SMTP_HOST, SMTP_USER and SMTP_PASSWORD must be set together. " +
           "For Gmail the password is an APP PASSWORD, which requires 2-step " +
           "verification on the Google account.",
+      });
+    }
+
+    if (Boolean(config.SMILE_PARTNER_ID) !== Boolean(config.SMILE_API_KEY)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SMILE_API_KEY"],
+        message:
+          "SMILE_PARTNER_ID and SMILE_API_KEY must be set together. One " +
+          "without the other silently falls back to the mock identity provider.",
       });
     }
 
