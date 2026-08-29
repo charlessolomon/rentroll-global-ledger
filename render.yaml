@@ -60,11 +60,27 @@ envVarGroups:
       #
       # Both services carry these because both validate the same schema at
       # boot, even though only the cron actually sends.
-      - key: RESEND_API_KEY
-        sync: false
-      # A sender Resend has verified for the domain,
+      # The sender address, needed whichever transport is used,
       # e.g. "Ashgrove Estates <rent@ashgroveestates.ng>".
       - key: NOTIFICATION_EMAIL_FROM
+        sync: false
+
+      # (a) Resend. Preferred — it returns a delivery id and bounce events.
+      #     Leave unset to use SMTP below.
+      - key: RESEND_API_KEY
+        sync: false
+
+      # (b) SMTP (Gmail / Google Workspace). SMTP_PASSWORD is a Google APP
+      #     PASSWORD, which requires 2-step verification on the account.
+      #     Note the daily send ceiling and the absence of delivery evidence —
+      #     see lib/notify.ts before relying on this at volume.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
         sync: false
 
       # Optional, per market: SMS for the USA, WhatsApp for Nigeria. Omit the

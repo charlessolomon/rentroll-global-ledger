@@ -48,14 +48,46 @@ describe("notification transports", () => {
 
   it("refuses an API key with no sender", () => {
     expect(() => loadEnv({ ...base, RESEND_API_KEY: "re_abcdefghijklmnop" })).toThrow(
-      /must be set together/,
+      /no sender address/,
     );
   });
 
-  it("refuses a sender with no API key", () => {
+  it("refuses a sender with no transport behind it", () => {
     expect(() => loadEnv({ ...base, NOTIFICATION_EMAIL_FROM: "Rent <rent@example.ng>" })).toThrow(
-      /must be set together/,
+      /no transport to send through/,
     );
+  });
+
+  it("accepts SMTP as the production email transport", () => {
+    // Gmail with an app password is a valid choice; it simply gives up
+    // delivery evidence, which is a product trade-off and not a config error.
+    expect(() =>
+      loadEnv({
+        ...base,
+        NODE_ENV: "production",
+        SMTP_HOST: "smtp.gmail.com",
+        SMTP_USER: "rent@ashgroveestates.ng",
+        SMTP_PASSWORD: "abcd efgh ijkl mnop",
+        NOTIFICATION_EMAIL_FROM: "Ashgrove <rent@ashgroveestates.ng>",
+      }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ["SMTP_HOST", { SMTP_USER: "u@example.com", SMTP_PASSWORD: "app-password-x" }],
+    ["SMTP_USER", { SMTP_HOST: "smtp.gmail.com", SMTP_PASSWORD: "app-password-x" }],
+    ["SMTP_PASSWORD", { SMTP_HOST: "smtp.gmail.com", SMTP_USER: "u@example.com" }],
+  ])("refuses an SMTP configuration missing %s", (_missing, partial) => {
+    expect(() =>
+      loadEnv({ ...base, ...partial, NOTIFICATION_EMAIL_FROM: "Rent <rent@example.ng>" }),
+    ).toThrow(/must be set together/);
+  });
+
+  it("still refuses production when SMTP is only half configured", () => {
+    // The dangerous case: enough set to look configured, not enough to send.
+    expect(() =>
+      loadEnv({ ...base, NODE_ENV: "production", SMTP_HOST: "smtp.gmail.com" }),
+    ).toThrow();
   });
 
   it("refuses a Twilio account id with no auth token", () => {

@@ -4,10 +4,21 @@ import {
   InAppProvider,
   MockNotificationProvider,
   ResendEmailProvider,
+  SmtpEmailProvider,
   TwilioProvider,
   render,
   type NotificationProvider,
 } from "../lib/notify.js";
+
+/**
+ * nodemailer is replaced wholesale. These tests are about how an SMTP reply is
+ * CLASSIFIED, not about whether a socket can be opened, and a real transport
+ * here would make the suite depend on a mail relay being reachable.
+ */
+const sendMail = vi.hoisted(() => vi.fn());
+vi.mock("nodemailer", () => ({
+  default: { createTransport: () => ({ sendMail, close: () => undefined }) },
+}));
 
 /**
  * DELIVERY ADAPTERS
@@ -108,6 +119,63 @@ describe("Resend", () => {
 
     expect(result.delivered).toBe(false);
     expect(result.permanent).toBe(false);
+  });
+});
+
+describe("SMTP", () => {
+  const smtp = () =>
+    new SmtpEmailProvider("smtp.gmail.com", 587, "rent@x.ng", "app-password", "Rent <rent@x.ng>");
+
+  afterEach(() => {
+    sendMail.mockReset();
+  });
+
+  it("keeps the Message-ID, which is proof we SENT and not that they received", async () => {
+    sendMail.mockResolvedValue({ messageId: "<abc@rentroll>" });
+    const result = await smtp().send(message);
+
+    expect(result.delivered).toBe(true);
+    expect(result.providerReference).toBe("<abc@rentroll>");
+  });
+
+  it("carries the queue reference in a header so a bounce can be traced back", async () => {
+    sendMail.mockResolvedValue({ messageId: "<abc@rentroll>" });
+    await smtp().send(message);
+
+    expect(sendMail.mock.calls[0]?.[0]).toMatchObject({
+      headers: { "X-Rentroll-Reference": message.reference },
+    });
+  });
+
+  it("treats a 5xx reply as permanent", async () => {
+    // 550 is a refusal that will be repeated — including Gmail's daily quota.
+    sendMail.mockRejectedValue(Object.assign(new Error("quota exceeded"), { responseCode: 550 }));
+    const result = await smtp().send(message);
+
+    expect(result.delivered).toBe(false);
+    expect(result.permanent).toBe(true);
+  });
+
+  it("treats a 4xx reply as transient", async () => {
+    sendMail.mockRejectedValue(Object.assign(new Error("try later"), { responseCode: 421 }));
+    const result = await smtp().send(message);
+
+    expect(result.permanent).toBe(false);
+  });
+
+  it("treats a socket failure with no reply code as transient", async () => {
+    sendMail.mockRejectedValue(new Error("ECONNRESET"));
+    const result = await smtp().send(message);
+
+    expect(result.delivered).toBe(false);
+    expect(result.permanent).toBe(false);
+  });
+
+  it("rejects a malformed address without opening a connection", async () => {
+    const result = await smtp().send({ ...message, destination: "not-an-address" });
+
+    expect(result.permanent).toBe(true);
+    expect(sendMail).not.toHaveBeenCalled();
   });
 });
 

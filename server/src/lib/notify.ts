@@ -1,3 +1,4 @@
+import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "../env.js";
 
 /**
@@ -133,6 +134,115 @@ export class ResendEmailProvider implements NotificationProvider {
         permanent: false,
       };
     }
+  }
+}
+
+/**
+ * SMTP — Gmail, Google Workspace, or any other relay.
+ *
+ * WHAT YOU GIVE UP BY CHOOSING THIS, recorded here because it is invisible at
+ * the call site and matters most on the day someone disputes a notice:
+ *
+ *   - NO DELIVERY EVIDENCE. An HTTP provider returns an id and, later, delivery
+ *     and bounce events. SMTP returns `250 OK` from the first relay and
+ *     nothing more. What lands in `provider_reference` is the Message-ID this
+ *     process generated — proof that we SENT, never that they RECEIVED. For a
+ *     rent reminder that precedes a legal step, those are different claims.
+ *
+ *   - A DAILY CEILING. Gmail allows roughly 500 recipients a day on a personal
+ *     account and 2,000 on Workspace. The reminder ladder is spiky by design —
+ *     90/60/30/7 for annual rent lands in clusters — so the limit is reached
+ *     at month end or not at all. Exceeding it returns 550 and this adapter
+ *     marks it permanent, which retires the reminder rather than retrying it.
+ *     That is the correct handling of a quota and the wrong outcome for a
+ *     tenant, and it is the clearest signal that the volume has outgrown SMTP.
+ *
+ *   - DELIVERABILITY. Mail sent through Gmail as an agency's own domain fails
+ *     SPF and DKIM unless that domain is verified in Google Workspace. The
+ *     message is not rejected; it is filed as spam, which is worse because
+ *     nothing here can detect it.
+ *
+ * The connection is POOLED and rate-limited. A drain pass sends a burst, and
+ * opening a TLS connection per message is both slow and a reliable way to be
+ * treated as an attacker by the relay.
+ */
+export class SmtpEmailProvider implements NotificationProvider {
+  readonly name = "smtp";
+  readonly channels = ["email"] as const;
+
+  private transporter: Transporter | null = null;
+
+  constructor(
+    private readonly host: string,
+    private readonly port: number,
+    private readonly user: string,
+    private readonly password: string,
+    private readonly from: string,
+  ) {}
+
+  /** Built on first use so that constructing the provider opens no sockets. */
+  private transport(): Transporter {
+    if (!this.transporter) {
+      this.transporter = nodemailer.createTransport({
+        host: this.host,
+        port: this.port,
+        // 465 is implicit TLS; 587 upgrades with STARTTLS. Anything else is a
+        // deliberate choice by whoever set the port.
+        secure: this.port === 465,
+        auth: { user: this.user, pass: this.password },
+        pool: true,
+        maxConnections: 3,
+        maxMessages: 100,
+        // Gmail throttles aggressively on burst. Fourteen a second is well
+        // inside its tolerance and still drains a queue quickly.
+        rateLimit: 14,
+        connectionTimeout: REQUEST_TIMEOUT_MS,
+        greetingTimeout: REQUEST_TIMEOUT_MS,
+        socketTimeout: REQUEST_TIMEOUT_MS,
+      });
+    }
+    return this.transporter;
+  }
+
+  async send(message: OutboundMessage): Promise<DeliveryResult> {
+    if (!isEmail(message.destination)) {
+      return {
+        delivered: false,
+        providerReference: null,
+        error: `${message.destination} is not a usable email address.`,
+        permanent: true,
+      };
+    }
+
+    try {
+      const info = await this.transport().sendMail({
+        from: this.from,
+        to: message.destination,
+        subject: message.subject ?? "",
+        text: message.body,
+        // Carried so a reply or a bounce can be tied back to the queue row.
+        headers: { "X-Rentroll-Reference": message.reference },
+      });
+
+      return { delivered: true, providerReference: info.messageId ?? null };
+    } catch (error) {
+      // SMTP says what it means in the reply code: 5xx is a refusal that will
+      // be repeated, 4xx is "not now". Anything without a code is a socket
+      // problem, which is transient by nature.
+      const code = (error as { responseCode?: number }).responseCode;
+      return {
+        delivered: false,
+        providerReference: null,
+        error: `SMTP ${code ?? "error"}: ${(error as Error).message}`,
+        permanent: typeof code === "number" && code >= 500 && code < 600,
+      };
+    }
+  }
+
+  /** Closes the pool. The cron exits after one pass and should not linger. */
+  async close(): Promise<void> {
+    this.transporter?.close();
+    this.transporter = null;
   }
 }
 
@@ -402,8 +512,21 @@ function normalisePhone(value: string): string {
 export function notificationProvider(): NotificationProvider {
   const adapters: NotificationProvider[] = [];
 
+  // Resend first when both are configured: an HTTP provider gives a delivery
+  // id and bounce events, which SMTP cannot. Configuring both is the migration
+  // path off SMTP, and it needs no code change.
   if (env.RESEND_API_KEY && env.NOTIFICATION_EMAIL_FROM) {
     adapters.push(new ResendEmailProvider(env.RESEND_API_KEY, env.NOTIFICATION_EMAIL_FROM));
+  } else if (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASSWORD && env.NOTIFICATION_EMAIL_FROM) {
+    adapters.push(
+      new SmtpEmailProvider(
+        env.SMTP_HOST,
+        env.SMTP_PORT,
+        env.SMTP_USER,
+        env.SMTP_PASSWORD,
+        env.NOTIFICATION_EMAIL_FROM,
+      ),
+    );
   }
 
   if (env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) {

@@ -73,8 +73,21 @@ const schema = z
      * not. Every one of these is a credential, so none has a default.
      */
     RESEND_API_KEY: z.string().min(10).optional(),
-    /** Must be a sender Resend has verified for the domain, e.g. "Ashgrove <rent@ashgroveestates.ng>". */
+    /** Must be a sender the transport is allowed to send as, e.g. "Ashgrove <rent@ashgroveestates.ng>". */
     NOTIFICATION_EMAIL_FROM: z.string().min(3).optional(),
+
+    /**
+     * SMTP, as an alternative to Resend. Gmail and Google Workspace need an
+     * APP PASSWORD, not the account password, and app passwords require 2-step
+     * verification to be enabled on the Google account first.
+     *
+     * Prefer Resend where there is a choice: SMTP cannot tell you whether a
+     * message was delivered, only that a relay accepted it. See lib/notify.ts.
+     */
+    SMTP_HOST: z.string().min(3).optional(),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(587),
+    SMTP_USER: z.string().min(3).optional(),
+    SMTP_PASSWORD: z.string().min(8).optional(),
 
     TWILIO_ACCOUNT_SID: z.string().startsWith("AC").optional(),
     TWILIO_AUTH_TOKEN: z.string().min(20).optional(),
@@ -186,13 +199,41 @@ const schema = z
      * is useless without the credential. Half-configured is a boot failure
      * rather than a channel that silently never works.
      */
-    if (Boolean(config.RESEND_API_KEY) !== Boolean(config.NOTIFICATION_EMAIL_FROM)) {
+    const hasSmtp = Boolean(config.SMTP_HOST && config.SMTP_USER && config.SMTP_PASSWORD);
+    const hasResend = Boolean(config.RESEND_API_KEY);
+    const hasEmailTransport = hasResend || hasSmtp;
+
+    if (hasEmailTransport && !config.NOTIFICATION_EMAIL_FROM) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["NOTIFICATION_EMAIL_FROM"],
         message:
-          "RESEND_API_KEY and NOTIFICATION_EMAIL_FROM must be set together. " +
-          "One without the other configures an email channel that cannot send.",
+          "An email transport is configured with no sender address. " +
+          "Set NOTIFICATION_EMAIL_FROM to the address mail should come from.",
+      });
+    }
+
+    if (config.NOTIFICATION_EMAIL_FROM && !hasEmailTransport) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["NOTIFICATION_EMAIL_FROM"],
+        message:
+          "A sender address is set with no transport to send through. " +
+          "Configure either RESEND_API_KEY, or SMTP_HOST, SMTP_USER and SMTP_PASSWORD.",
+      });
+    }
+
+    // A partial SMTP configuration is a channel that cannot send, and the
+    // missing piece is always the one nobody notices until a reminder is due.
+    const smtpPieces = [config.SMTP_HOST, config.SMTP_USER, config.SMTP_PASSWORD];
+    if (smtpPieces.some(Boolean) && !smtpPieces.every(Boolean)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SMTP_HOST"],
+        message:
+          "SMTP_HOST, SMTP_USER and SMTP_PASSWORD must be set together. " +
+          "For Gmail the password is an APP PASSWORD, which requires 2-step " +
+          "verification on the Google account.",
       });
     }
 
@@ -224,15 +265,16 @@ const schema = z
      * required because it is the one channel every jurisdiction here relies on;
      * SMS and WhatsApp remain optional per market.
      */
-    if (config.isProduction && !config.RESEND_API_KEY) {
+    if (config.isProduction && !hasEmailTransport) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["RESEND_API_KEY"],
         message:
           "No email transport is configured while NODE_ENV=production. The " +
           "mock provider reports delivery without sending anything, which " +
-          "would make the notification record untrue. Configure RESEND_API_KEY " +
-          "and NOTIFICATION_EMAIL_FROM.",
+          "would make the notification record untrue. Configure either " +
+          "RESEND_API_KEY, or SMTP_HOST/SMTP_USER/SMTP_PASSWORD, along with " +
+          "NOTIFICATION_EMAIL_FROM.",
       });
     }
 
