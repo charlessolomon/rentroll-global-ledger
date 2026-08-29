@@ -61,7 +61,7 @@ export async function portfolioRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "property.view");
 
         const { rows } = await client.query(
@@ -124,7 +124,7 @@ export async function portfolioRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, propertyId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "property.view");
 
         const { rows } = await client.query(
@@ -282,7 +282,7 @@ export async function portfolioRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "property.view");
 
         const { rows } = await client.query(

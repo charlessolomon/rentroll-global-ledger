@@ -144,7 +144,7 @@ export async function inspectionRoutes(fastify: FastifyInstance): Promise<void> 
       const query = request.query;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "inspection.record");
 
         const { rows } = await client.query(
@@ -192,7 +192,7 @@ export async function inspectionRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId, inspectionId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "inspection.record");
 
         const { rows } = await client.query(
@@ -259,7 +259,7 @@ export async function inspectionRoutes(fastify: FastifyInstance): Promise<void> 
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "inspection.record");
 
         const checklist: ChecklistItem[] =
@@ -332,7 +332,7 @@ export async function inspectionRoutes(fastify: FastifyInstance): Promise<void> 
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "inspection.record");
 
         const { rows: currentRows } = await client.query<{
@@ -425,7 +425,7 @@ export async function inspectionRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId, inspectionId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "inspection.record");
 
         const { rows: currentRows } = await client.query<{

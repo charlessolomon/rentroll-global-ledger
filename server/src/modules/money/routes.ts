@@ -69,7 +69,7 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "payment.view");
 
         const { rows } = await client.query(
@@ -128,7 +128,7 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
       const body = request.body;
 
       const result = await withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "payment.record");
 
         // Confirms the tenancy is one this caller can actually reach: RLS
@@ -234,7 +234,7 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, paymentId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         // A separate permission from payment.record on purpose: the person who
         // records a payment must not be able to silently unrecord it.
         requirePermission(context, "payment.void");
@@ -277,7 +277,7 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
 
         // Every figure below is filtered by RLS, so a scoped agent's dashboard
         // counts only what they can reach. Counts that ignored scope would
@@ -415,7 +415,7 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, paymentId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         // A tenant may fetch their OWN receipt, so this is the visibility floor
         // rather than a staff-only permission. RLS decides whose rows these are.
         requireVisibility(context, "payment.view");

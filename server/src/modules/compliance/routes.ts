@@ -99,7 +99,7 @@ export async function complianceRoutes(fastify: FastifyInstance): Promise<void> 
       }
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "application.review");
 
         const partyRows = await client.query<{
@@ -188,7 +188,7 @@ export async function complianceRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "application.view");
 
         const { rows } = await client.query(
@@ -250,7 +250,7 @@ export async function complianceRoutes(fastify: FastifyInstance): Promise<void> 
       const body = request.body;
 
       const result = await withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         const today = new Date().toISOString().slice(0, 10);
@@ -323,7 +323,7 @@ export async function complianceRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId, applicationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "application.view");
 
         const { rows } = await client.query(
@@ -408,7 +408,7 @@ export async function complianceRoutes(fastify: FastifyInstance): Promise<void> 
       const body = request.body;
 
       const result = await withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "application.review");
 
         const appRows = await client.query<{ id: string; property_id: string }>(

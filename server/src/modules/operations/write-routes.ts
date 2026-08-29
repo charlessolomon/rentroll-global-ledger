@@ -86,7 +86,7 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         // Whoever closes jobs decides who does them. `workorder.close` is the
         // permission the RLS write policy on vendors already uses.
         requirePermission(context, "workorder.close");
@@ -144,7 +144,7 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "workorder.close");
 
         // Deactivating a vendor with live jobs would leave those jobs assigned
@@ -242,7 +242,7 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "workorder.close");
         requireInScope(context, input.propertyId);
 
@@ -324,7 +324,7 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
       const { organisationId, vendorId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "workorder.view");
 
         const { rows } = await client.query(
@@ -444,7 +444,7 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "workorder.close");
 
         const { rows } = await client.query<{ id: string }>(

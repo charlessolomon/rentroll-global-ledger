@@ -156,7 +156,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const { tenancyId, tone, language, channel } = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "ai.use");
         requireVisibility(context, "tenancy.view");
         await assertFeatureEnabled(client, organisationId, "draft_message");
@@ -300,7 +300,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const { applicationId } = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "ai.use");
         requireVisibility(context, "application.view");
         await assertFeatureEnabled(client, organisationId, "application_summary");
@@ -493,7 +493,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const { workOrderId } = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "ai.use");
         requireVisibility(context, "workorder.view");
         await assertFeatureEnabled(client, organisationId, "maintenance_triage");
@@ -594,7 +594,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const { clause, documentId } = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
         await assertFeatureEnabled(client, organisationId, "explain_clause");
 
         let documentTitle: string | null = null;
@@ -667,7 +667,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const { statementId } = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "ai.use");
         requireVisibility(context, "statement.view");
         await assertFeatureEnabled(client, organisationId, "statement_notes");
@@ -807,7 +807,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const { unitId } = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "ai.use");
         requireVisibility(context, "property.view");
         await assertFeatureEnabled(client, organisationId, "listing_description");
@@ -940,7 +940,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const { question, filters: supplied } = request.body;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "ai.use");
         requireVisibility(context, "tenancy.view");
         await assertFeatureEnabled(client, organisationId, "portfolio_query");
@@ -990,7 +990,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, draftId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "ai.use");
 
         const { rows } = await client.query<{ id: string }>(
@@ -1031,7 +1031,7 @@ export async function aiRoutes(fastify: FastifyInstance): Promise<void> {
       const query = request.query;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         // The log is an accountability record, so it sits behind the same
         // permission as the audit trail rather than behind ai.use — the person
         // who needs to read it is the one checking on the people using it.

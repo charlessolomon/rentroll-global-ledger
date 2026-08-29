@@ -94,6 +94,22 @@ const schema = z
      * email transport is, because its absence degrades our visibility rather
      * than making a record untrue.
      */
+    /**
+     * STEP-UP AUTHENTICATION for the four irreversible or privilege-granting
+     * actions (see lib/access.ts). Defaults ON in production: a security
+     * control that ships disabled is one that is never enabled.
+     *
+     * ENROL BEFORE YOU DEPLOY. With this on, anyone without a second factor is
+     * refused those four actions — so enrol the admins first, or set this to
+     * false for the first release and turn it on once enrolment is done. It is
+     * a deliberate, visible switch rather than a silent default so that
+     * decision is made rather than discovered.
+     */
+    REQUIRE_MFA_FOR_SENSITIVE_ACTIONS: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((value) => value === undefined ? undefined : value === "true"),
+
     SENTRY_DSN: z.string().url().optional(),
     SENTRY_ENVIRONMENT: z.string().optional(),
     /** Tracing is off by default; it is the expensive half and the least useful here. */
@@ -121,6 +137,10 @@ const schema = z
     ...raw,
     isProduction: raw.NODE_ENV === "production",
     isTest: raw.NODE_ENV === "test",
+    // Unset means "secure by default": on in production, off elsewhere so
+    // local work and the test suite are not gated behind a second factor.
+    REQUIRE_MFA_FOR_SENSITIVE_ACTIONS:
+      raw.REQUIRE_MFA_FOR_SENSITIVE_ACTIONS ?? raw.NODE_ENV === "production",
     corsAllowedOrigins: csv(raw.CORS_ALLOWED_ORIGINS),
     jwtIssuer: raw.SUPABASE_JWT_ISSUER ?? `${raw.SUPABASE_URL.replace(/\/$/, "")}/auth/v1`,
     jwksUri: new URL(`${raw.SUPABASE_URL.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`),

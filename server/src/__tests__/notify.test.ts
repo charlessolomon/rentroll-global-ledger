@@ -113,8 +113,7 @@ describe("Resend", () => {
 
 describe("Twilio", () => {
   const sms = { ...message, channel: "sms" as const, destination: "+2348012345678" };
-  const twilio = () =>
-    new TwilioProvider("ACsid", "token", "+14155550100", "+2348000000000", null);
+  const twilio = () => new TwilioProvider("ACsid", "token", "+14155550100", "+2348000000000", null);
 
   it("delivers and keeps the message sid", async () => {
     stubFetch(201, { sid: "SM123" });

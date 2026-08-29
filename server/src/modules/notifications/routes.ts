@@ -56,7 +56,7 @@ export async function notificationRoutes(fastify: FastifyInstance): Promise<void
       const query = request.query;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         // A tenant may read what was sent to them; RLS decides which rows that
         // is, so the permission here is only the visibility floor.
         requireVisibility(context, "tenancy.view");
@@ -127,7 +127,7 @@ export async function notificationRoutes(fastify: FastifyInstance): Promise<void
       const { organisationId, notificationId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         const { rows } = await client.query<{ id: string; state: string }>(
@@ -172,7 +172,7 @@ export async function notificationRoutes(fastify: FastifyInstance): Promise<void
       const { organisationId, notificationId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         const { rows } = await client.query<{ id: string; state: string }>(
@@ -219,7 +219,7 @@ export async function notificationRoutes(fastify: FastifyInstance): Promise<void
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         const { rows } = await client.query<{

@@ -46,7 +46,7 @@ export async function tenancyRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "tenancy.view");
 
         const { rows } = await client.query(
@@ -130,7 +130,7 @@ export async function tenancyRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, tenancyId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "tenancy.view");
 
         const { rows } = await client.query(
@@ -322,7 +322,7 @@ export async function tenancyWriteRoutes(fastify: FastifyInstance): Promise<void
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "tenancy.view");
 
         return quoteTenancy(client, {
@@ -388,7 +388,7 @@ export async function tenancyWriteRoutes(fastify: FastifyInstance): Promise<void
       const body = request.body;
 
       const result = await withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "tenancy.create");
 
         const quote = await quoteTenancy(client, {

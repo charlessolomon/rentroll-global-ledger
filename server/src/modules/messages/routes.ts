@@ -88,7 +88,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       const query = request.query;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "message.view");
 
         const partyId = await partyIdFor(client, auth.id, organisationId);
@@ -178,7 +178,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, conversationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "message.view");
 
         const partyId = await partyIdFor(client, auth.id, organisationId);
@@ -333,7 +333,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "message.send");
 
         const { rows } = await client.query<{ id: string; property_id: string | null }>(
@@ -451,7 +451,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "message.send");
 
         const { rows: threadRows } = await client.query<{ status: string }>(
@@ -545,7 +545,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, conversationId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "message.view");
 
         const partyId = await partyIdFor(client, auth.id, organisationId);
@@ -589,7 +589,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       }
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "message.send");
 
         const { rows } = await client.query<{ id: string }>(
@@ -635,7 +635,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "message.send");
 
         const { rows } = await client.query<{ id: string }>(

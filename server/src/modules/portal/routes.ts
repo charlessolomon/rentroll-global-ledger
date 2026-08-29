@@ -53,7 +53,7 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
 
         // RLS returns only tenancies this person is the tenant of. No WHERE
         // clause here does that work — if it did, it could be forgotten.
@@ -231,7 +231,7 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
 
       // Step one, as the caller: does this tenancy exist FOR THEM?
       const tenancy = await readAsUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
 
         const { rows } = await client.query<{
           id: string;

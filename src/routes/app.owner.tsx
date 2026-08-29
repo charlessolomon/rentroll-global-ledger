@@ -274,7 +274,16 @@ function OwnerView() {
               </p>
             ) : null}
           </div>
-        ) : null}
+        ) : (
+          /* The endpoint answers with a null owner when the signed-in person
+             holds statement.view but has no party row — staff opening the
+             owner screen. Say that plainly rather than rendering nothing. */
+          <EmptyState
+            icon={<Building2 className="h-7 w-7" />}
+            title="This view belongs to owners"
+            body="You are not linked to an owner record in this organisation, so there is no portfolio to show. Owners see their own properties, income and statements here."
+          />
+        )}
       </QueryState>
 
       {printing ? (

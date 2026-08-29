@@ -52,7 +52,7 @@ export async function ownerRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "statement.view");
 
         // The party row for the signed-in person. This is where an owner's OWN
@@ -66,7 +66,24 @@ export async function ownerRoutes(fastify: FastifyInstance): Promise<void> {
           [auth.id],
         );
         const owner = ownerRows.rows[0];
-        if (!owner) throw notFound("Owner");
+
+        // NOT a 404. Staff hold statement.view and can legitimately open this
+        // screen, but they have no party row of their own, and answering "this
+        // resource does not exist" to a request that was perfectly valid sends
+        // the client to its error state and logs a 404 on every load.
+        //
+        // An empty payload is the truthful answer: there is no owner record for
+        // you here. The screen says so in words instead of showing a failure.
+        if (!owner) {
+          return {
+            owner: null,
+            properties: [],
+            income: [],
+            expenses: [],
+            statements: [],
+            fx: null,
+          };
+        }
 
         // RLS returns only properties Ownership links to this person.
         const properties = await client.query(
@@ -240,7 +257,7 @@ export async function ownerRoutes(fastify: FastifyInstance): Promise<void> {
       const body = request.body;
 
       const id = await withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "statement.send");
 
         const partyRows = await client.query<{ reporting_currency: "NGN" | "USD" }>(

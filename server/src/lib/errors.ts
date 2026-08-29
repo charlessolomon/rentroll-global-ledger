@@ -16,6 +16,7 @@ export type ErrorCode =
   | "bad_request"
   | "unauthenticated"
   | "forbidden"
+  | "mfa_required"
   | "not_found"
   | "conflict"
   | "unprocessable"
@@ -26,6 +27,11 @@ const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
   unauthenticated: 401,
   forbidden: 403,
+  // 403, not 401. The caller IS authenticated; the session simply does not
+  // carry enough assurance for this particular action. A 401 would send the
+  // browser to the sign-in screen, which is the wrong remedy — signing in
+  // again with the same single factor changes nothing.
+  mfa_required: 403,
   not_found: 404,
   conflict: 409,
   unprocessable: 422,
@@ -67,6 +73,18 @@ export const unauthenticated = (message = "Authentication required.") =>
  */
 export const forbidden = (message: string, detail?: Record<string, unknown>) =>
   new AppError("forbidden", message, detail ? { detail } : {});
+
+/**
+ * The caller is permitted, but the session has not proved a second factor.
+ *
+ * Distinct from `forbidden` because the remedy is completely different and the
+ * frontend has to be able to tell them apart: `forbidden` means ask an admin,
+ * `mfa_required` means enrol a second factor and re-authenticate. Collapsing
+ * the two would leave a finance manager staring at "this role cannot void a
+ * payment" for a role that plainly can.
+ */
+export const stepUpRequired = (message: string, detail?: Record<string, unknown>) =>
+  new AppError("mfa_required", message, detail ? { detail } : {});
 
 export const notFound = (what = "Record") => new AppError("not_found", `${what} not found.`);
 

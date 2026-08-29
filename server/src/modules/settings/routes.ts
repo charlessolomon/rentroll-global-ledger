@@ -64,7 +64,7 @@ export async function settingsRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         // distinct on picks the organisation's row over the platform default
@@ -119,7 +119,7 @@ export async function settingsRoutes(fastify: FastifyInstance): Promise<void> {
       const body = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         // Always an upsert against THIS organisation's row. The platform
@@ -165,7 +165,7 @@ export async function settingsRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         const { rows } = await client.query(
@@ -227,7 +227,7 @@ export async function settingsRoutes(fastify: FastifyInstance): Promise<void> {
       const body = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         // Fixed map keyed by the validated body — no caller string reaches SQL.
@@ -289,7 +289,7 @@ export async function settingsRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
 
         const { rows } = await client.query(
           `select id, body, registration_number, issued_on, expires_on,
@@ -338,7 +338,7 @@ export async function settingsRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         const { rows } = await client.query<{ id: string }>(

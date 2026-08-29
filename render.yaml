@@ -83,6 +83,18 @@ envVarGroups:
       - key: TWILIO_WHATSAPP_CONTENT_SID
         sync: false
 
+      # ------------------------------------------------ step-up authentication
+      #
+      # Requires a second factor for payment.void, user.invite, fee_rules.edit
+      # and org.settings. Defaults ON in production, so this only needs setting
+      # to stage the rollout.
+      #
+      # ENROL FIRST. With it on, anyone without a second factor is refused
+      # those four actions. Set "false" for the first release if admins have
+      # not enrolled yet, then remove this and redeploy.
+      # - key: REQUIRE_MFA_FOR_SENSITIVE_ACTIONS
+      #   value: "false"
+
       # ------------------------------------------------------ error reporting
       #
       # Optional: with no DSN nothing initialises and nothing is sent. Both

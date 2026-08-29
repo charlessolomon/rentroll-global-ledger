@@ -97,7 +97,7 @@ export async function organisationRoutes(fastify: FastifyInstance): Promise<void
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
 
         const { rows } = await client.query(
           `
@@ -167,7 +167,7 @@ export async function organisationRoutes(fastify: FastifyInstance): Promise<void
       const body = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         // Column names come from a fixed map keyed by the validated body, never
@@ -226,7 +226,7 @@ export async function organisationRoutes(fastify: FastifyInstance): Promise<void
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
 
         // The staff directory is staff-only. A tenant must never be able to
         // enumerate an agency's people, and 404 keeps even the endpoint's

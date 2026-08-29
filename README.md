@@ -1,9 +1,11 @@
 # Rentroll Gateway
 
+you are a senior software developer and engineer and systems architect  , do not assume , seek clarifications, and surface inconsistencies.
+Carry out the best  fixes for these to ensure a production ready app that meets all industry standards fix the flagged features 
 Build this project. Read all of it before writing any code, then follow the build order at the end.
 
 FIRST: list the pages, components, types and data files that already exist in this project and tell me what you found. Keep what is worth keeping. Rework in place. Do not create duplicate components or parallel folders. Do not delete anything without telling me first.
-
+ 
 =====================================================================
 
 THE PRODUCT

@@ -221,7 +221,14 @@ try {
 
   for (const [name, listPath, selector] of detailTargets) {
     await page.goto(`${BASE}${listPath}`, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(2500);
+
+    // Wait for a real row to exist rather than for a guessed interval. The
+    // list is skeletons until its fetch returns, and querying for links before
+    // then finds none — which reads as "this list has no detail pages" when
+    // the truth is "the harness looked too early".
+    await page
+      .waitForSelector(`${selector}`, { state: "attached", timeout: 45_000 })
+      .catch(() => {});
 
     const href = await page.evaluate((sel) => {
       const links = Array.from(document.querySelectorAll(sel));

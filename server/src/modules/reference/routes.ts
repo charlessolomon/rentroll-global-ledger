@@ -184,7 +184,7 @@ export async function referenceRoutes(fastify: FastifyInstance): Promise<void> {
       const asOf = request.query.asOf ?? new Date().toISOString().slice(0, 10);
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
 
         // Resolved through fee_types_at, never a plain select. A plain select
         // returns BOTH the platform default and the organisation's override for

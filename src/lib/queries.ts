@@ -448,11 +448,16 @@ export interface FxRate {
  * decline to convert rather than to fall back on a constant. This replaced a
  * hardcoded `FX.NGN_PER_USD` that shipped in the bundle and silently went stale.
  */
-export function useFxRates() {
+export function useFxRates(enabled = true) {
   return useQuery({
     queryKey: ["reference", "fx-rates"],
     queryFn: () => apiFetch<{ rates: FxRate[] }>("/v1/reference/fx-rates"),
     staleTime: 30 * 60_000,
+    // The rate endpoint requires a session. The provider that calls this sits
+    // above every route including the marketing pages, so without this guard a
+    // signed-out visitor to / or /terms fires the request and collects a 401 in
+    // the console on every load — noise that trains you to ignore real 401s.
+    enabled,
   });
 }
 

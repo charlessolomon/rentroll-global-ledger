@@ -163,7 +163,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const query = request.query;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "document.view");
 
         const { rows } = await client.query(
@@ -255,7 +255,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         // Editing this organisation's own template bumps its version rather
@@ -341,7 +341,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const query = request.query;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "document.view");
 
         const { rows } = await client.query(
@@ -393,7 +393,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, documentId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "document.view");
 
         const viewerPartyId = await callerPartyId(client, auth.id, organisationId);
@@ -513,7 +513,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "document.send");
 
         const { rows: templateRows } = await client.query<{
@@ -639,7 +639,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "document.send");
 
         // A document anyone has signed is closed to editing. Changing the text
@@ -791,7 +791,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, documentId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "document.send");
 
         const { rows: documentRows } = await client.query<{
@@ -901,7 +901,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
         const partyId = await callerPartyId(client, auth.id, organisationId);
 
         const { rows: slotRows } = await client.query<{
@@ -998,7 +998,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       }
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
         const partyId = await callerPartyId(client, auth.id, organisationId);
 
         // Reading the body under RLS is also the authorisation check on the
@@ -1152,7 +1152,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, documentId, signatureId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "document.send");
 
         const { rows } = await client.query<{
@@ -1242,7 +1242,7 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "document.send");
 
         const { rows } = await client.query<{ id: string }>(

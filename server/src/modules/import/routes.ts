@@ -441,7 +441,7 @@ export async function importRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "tenancy.create");
 
         const { resolved, issues } = await resolveRows(
@@ -507,7 +507,7 @@ export async function importRoutes(fastify: FastifyInstance): Promise<void> {
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "tenancy.create");
         requirePermission(context, "property.create");
 

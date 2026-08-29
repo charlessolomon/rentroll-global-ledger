@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useFxRates } from "@/lib/queries";
+import { useSession } from "@/lib/session-context";
 import { convert } from "@/lib/money";
 import type { CurrencyCode, Money } from "@/types";
 
@@ -50,7 +51,10 @@ const Ctx = createContext<DisplayCurrencyValue | null>(null);
 
 export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
   const [display, setDisplayState] = useState<DisplayCurrency>("native");
-  const { data } = useFxRates();
+  // Only ask for rates once there is somebody to ask on behalf of. This
+  // provider wraps the public pages too, and the endpoint is authenticated.
+  const { session, ready } = useSession();
+  const { data } = useFxRates(ready && session !== null);
 
   useEffect(() => {
     const raw = window.localStorage.getItem(STORAGE_KEY);

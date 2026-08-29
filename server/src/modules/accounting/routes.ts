@@ -62,7 +62,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "payment.view");
 
         const { rows } = await client.query(
@@ -112,7 +112,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         const { rows } = await client.query<{ id: string }>(
@@ -164,7 +164,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       const query = request.query;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "payment.view");
 
         // RLS does the filtering. The predicates here are the caller's own
@@ -273,7 +273,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       }
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "payment.record");
         requireInScope(context, input.propertyId);
 
@@ -351,7 +351,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "payment.record");
 
         const { rows: currentRows } = await client.query<{
@@ -428,7 +428,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId, expenseId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "payment.void");
 
         const { rows: currentRows } = await client.query<{ work_order_id: string | null }>(
@@ -495,7 +495,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       if (to < from) throw unprocessable("The end of the period is before its start.");
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "payment.view");
 
         // Received, via allocations, so a part payment counts for exactly what
@@ -589,7 +589,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "tenancy.view");
 
         const { rows } = await client.query(
@@ -686,7 +686,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       const { year, propertyId } = request.query;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "payment.view");
 
         // The planned figure and the actual, side by side. Computed together
@@ -759,7 +759,7 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "org.settings");
 
         // The unique constraint spans nullable columns, and in Postgres NULL is

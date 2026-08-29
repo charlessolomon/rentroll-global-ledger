@@ -71,7 +71,7 @@ export async function mediaRoutes(fastify: FastifyInstance): Promise<void> {
       // The membership check runs as the caller so RLS confirms they are
       // actually in this organisation, before the service role is used at all.
       await readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, KIND_PERMISSION[kind]);
       });
 
@@ -105,7 +105,7 @@ export async function mediaRoutes(fastify: FastifyInstance): Promise<void> {
       await readAsUser(contextFrom(request, organisationId), async (client) => {
         // Membership alone is enough to resolve a URL: the caller still had to
         // obtain the path from an endpoint that applied scope.
-        await loadOrgContext(client, auth.id, organisationId);
+        await loadOrgContext(client, auth, organisationId);
       });
 
       const urls = await signPaths(organisationId, request.body.paths);

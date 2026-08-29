@@ -187,7 +187,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.create");
 
         await assertJurisdictionEnabled(client, organisationId, input.jurisdictionCode);
@@ -274,7 +274,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.edit");
         requireInScope(context, propertyId);
 
@@ -379,7 +379,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const { organisationId, propertyId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.edit");
         requireInScope(context, propertyId);
 
@@ -444,7 +444,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "unit.edit");
         requireInScope(context, propertyId);
 
@@ -515,7 +515,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "unit.edit");
 
         const { rows: unitRows } = await client.query<{ property_id: string; status: string }>(
@@ -599,7 +599,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const { organisationId, unitId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "unit.edit");
 
         const { rows: unitRows } = await client.query<{ property_id: string }>(
@@ -674,7 +674,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.edit");
 
         // Scope is checked against whichever subject was named — for a unit,
@@ -729,7 +729,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const { organisationId, mediaId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.edit");
 
         const { rows } = await client.query<{ id: string }>(
@@ -778,7 +778,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.edit");
         requireInScope(context, propertyId);
 
@@ -847,7 +847,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const { organisationId, ownershipId } = request.params;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.edit");
 
         const { rows } = await client.query<{ id: string }>(
@@ -917,7 +917,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.edit");
 
         const { rows } = await client.query<{ id: string }>(
@@ -975,7 +975,7 @@ export async function portfolioWriteRoutes(fastify: FastifyInstance): Promise<vo
       const input = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "property.edit");
 
         const { rows } = await client.query<{ id: string }>(

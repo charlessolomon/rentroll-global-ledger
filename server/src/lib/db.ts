@@ -107,6 +107,43 @@ pool.on("error", (error) => {
 
 export type Queryable = Pick<pg.PoolClient, "query">;
 
+/**
+ * Checks a client out of the pool WITH an error listener attached.
+ *
+ * THE BUG THIS EXISTS TO PREVENT — observed, not theoretical. `pool.on("error")`
+ * above covers clients sitting IDLE in the pool. node-postgres removes that
+ * listener the moment a client is checked out, so from `pool.connect()` until
+ * `release()` the client has no error handler at all.
+ *
+ * If the socket then drops — a pooler recycling a connection, a network blip,
+ * Supabase closing an idle backend — the Client emits `error` with nothing
+ * listening. Node treats an unhandled `error` event as an uncaught exception,
+ * and the process exits. A transient database hiccup therefore took down the
+ * entire API, mid-request, for every user at once:
+ *
+ *   FATAL: uncaught exception — Connection terminated unexpectedly
+ *   shutting down {"signal":"uncaughtException"}
+ *
+ * Attaching a listener for the duration of the checkout downgrades that from a
+ * process kill to what it should always have been: the in-flight query
+ * rejecting, this one request failing, and the pool discarding the bad client.
+ *
+ * The listener deliberately does almost nothing. Whatever query was awaiting on
+ * this client rejects with the same error and is translated normally by the
+ * caller; this handler exists so the event has somewhere to go.
+ */
+async function checkout(): Promise<pg.PoolClient> {
+  const client = await pool.connect();
+
+  client.on("error", (error) => {
+    // Logged, not rethrown. Rethrowing here would put the exception back on the
+    // event loop with no request to attribute it to, which is the crash again.
+    console.error({ err: error }, "postgres client error while checked out");
+  });
+
+  return client;
+}
+
 // --------------------------------------------------------------- request context
 
 export interface RequestContext {
@@ -200,7 +237,7 @@ export async function withUser<T>(
   context: RequestContext,
   fn: (client: Queryable) => Promise<T>,
 ): Promise<T> {
-  const client = await pool.connect();
+  const client = await checkout();
   try {
     await beginTransaction(client, false);
     await applyContext(client, context);
@@ -226,6 +263,9 @@ export async function withUser<T>(
     } catch {
       /* connection is being discarded anyway */
     }
+    // Ours comes off before the pool re-attaches its idle listener, or a
+    // long-lived client accumulates one handler per checkout.
+    client.removeAllListeners("error");
     client.release();
   }
 }
@@ -246,7 +286,7 @@ export async function withElevated<T>(
     throw new Error("withElevated requires a written reason.");
   }
 
-  const client = await pool.connect();
+  const client = await checkout();
   try {
     await beginTransaction(client, false);
     await applyContext(client, context);
@@ -263,6 +303,9 @@ export async function withElevated<T>(
     }
     throw translatePgError(error);
   } finally {
+    // Ours comes off before the pool re-attaches its idle listener, or a
+    // long-lived client accumulates one handler per checkout.
+    client.removeAllListeners("error");
     client.release();
   }
 }
@@ -273,7 +316,7 @@ export async function readAsUser<T>(
   context: RequestContext,
   fn: (client: Queryable) => Promise<T>,
 ): Promise<T> {
-  const client = await pool.connect();
+  const client = await checkout();
   try {
     await beginTransaction(client, true);
     await applyContext(client, context);
@@ -296,6 +339,9 @@ export async function readAsUser<T>(
     } catch {
       /* discarded */
     }
+    // Ours comes off before the pool re-attaches its idle listener, or a
+    // long-lived client accumulates one handler per checkout.
+    client.removeAllListeners("error");
     client.release();
   }
 }
@@ -319,7 +365,7 @@ export async function verifyConnection(attempts = 5): Promise<void> {
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const client = await pool.connect();
+      const client = await checkout();
       try {
         const { rows } = await client.query<{ ok: boolean }>(
           "select (current_setting('server_version_num')::int >= 140000) as ok",
@@ -330,6 +376,7 @@ export async function verifyConnection(attempts = 5): Promise<void> {
         }
         return;
       } finally {
+        client.removeAllListeners("error");
         client.release();
       }
     } catch (error) {

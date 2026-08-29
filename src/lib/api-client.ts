@@ -18,6 +18,7 @@ export type ApiErrorCode =
   | "bad_request"
   | "unauthenticated"
   | "forbidden"
+  | "mfa_required"
   | "not_found"
   | "conflict"
   | "unprocessable"

@@ -53,9 +53,9 @@ describe("notification transports", () => {
   });
 
   it("refuses a sender with no API key", () => {
-    expect(() =>
-      loadEnv({ ...base, NOTIFICATION_EMAIL_FROM: "Rent <rent@example.ng>" }),
-    ).toThrow(/must be set together/);
+    expect(() => loadEnv({ ...base, NOTIFICATION_EMAIL_FROM: "Rent <rent@example.ng>" })).toThrow(
+      /must be set together/,
+    );
   });
 
   it("refuses a Twilio account id with no auth token", () => {

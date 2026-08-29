@@ -36,7 +36,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "application.view");
 
         const { rows } = await client.query(
@@ -80,7 +80,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId, applicationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "application.view");
 
         const { rows } = await client.query(
@@ -148,7 +148,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { decision, note } = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "application.review");
 
         const { rows } = await client.query<{ id: string; status: string; party_id: string }>(
@@ -197,7 +197,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "workorder.view");
 
         const { rows } = await client.query(
@@ -240,7 +240,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId, workOrderId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "workorder.view");
 
         const { rows } = await client.query(
@@ -374,7 +374,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const body = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "workorder.close");
 
         const current = await client.query<{ status: string }>(
@@ -452,7 +452,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { vendorId } = request.body;
 
       return withUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "workorder.close");
 
         const current = await client.query<{ status: string }>(
@@ -504,7 +504,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "workorder.view");
 
         const { rows } = await client.query(
@@ -560,7 +560,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId } = request.params;
 
       return readAsUser(contextFrom(request, organisationId), async (client) => {
-        const context = await loadOrgContext(client, auth.id, organisationId);
+        const context = await loadOrgContext(client, auth, organisationId);
         // audit.view is held by Admin and Finance only. RLS enforces it again.
         requirePermission(context, "audit.view");
 
