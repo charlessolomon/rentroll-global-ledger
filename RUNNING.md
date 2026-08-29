@@ -131,8 +131,8 @@ curl -X POST -H "Authorization: Bearer $SUPABASE_PAT" \
 ## Tests
 
 ```bash
-cd server && npm test      # 97 RLS / ledger / audit / fees / notification / config / delivery tests
-cd server && npm run smoke # 92 end-to-end checks against a RUNNING API
+cd server && npm test      # 140 RLS / ledger / audit / fees / access / config / delivery tests
+cd server && npm run smoke # 129 end-to-end checks against a RUNNING API
 npm test                   # (repo root) 25 rent-timeline and CSV tests
 ```
 

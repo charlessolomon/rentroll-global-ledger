@@ -51,7 +51,18 @@ async function signIn(email) {
   });
   const body = await response.json();
   if (!response.ok) {
-    throw new Error(`sign-in failed for ${email}: ${body.error_description ?? body.msg ?? response.status}`);
+    // GoTrue rate-limits sign-in per IP. Running this suite several times in
+    // quick succession trips it, and "429" on its own reads like a product
+    // bug rather than the harness being run too often.
+    const hint =
+      response.status === 429
+        ? "\n  GoTrue is rate-limiting sign-in. Wait a minute and run it again."
+        : "";
+    console.error(
+      `\nSign-in failed for ${email}: ` +
+        `${body.error_description ?? body.msg ?? response.status}${hint}\n`,
+    );
+    process.exit(2);
   }
   return body.access_token;
 }
@@ -82,6 +93,30 @@ async function post(token, path, payload) {
 
 console.log(`API      ${API}`);
 console.log(`Supabase ${SUPABASE_URL}\n`);
+
+// ---------------------------------------------------------------- preflight
+//
+// Fail with a sentence, not a stack trace.
+//
+// Every request below assumes the API is up. When it is not, the first fetch
+// rejects, the rejection escapes top-level await, and node prints thirty lines
+// of undici internals whose only actual content is ECONNREFUSED. That has cost
+// more minutes than it should to read as "you forgot to start the server".
+
+{
+  const reachable = await fetch(`${API}/health/live`, {
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+
+  if (!reachable) {
+    console.error(
+      `Cannot reach the API at ${API}.\n\n` +
+        `  Start it:  cd server && npm run dev\n` +
+        `  Or point this somewhere else:  API_URL=https://… npm run smoke\n`,
+    );
+    process.exit(2);
+  }
+}
 
 // ---------------------------------------------------------------- health
 
@@ -663,6 +698,61 @@ console.log("\nnewer modules — access still applies");
     agentInspections.status === 404,
     `got ${agentInspections.status}`,
   );
+}
+
+// ---------------------------------------------------------------- subject access
+//
+// The export runs as the CALLER, so row-level security decides what is in it.
+// The assertion that matters is therefore not "it returned data" but "it
+// returned MY data and nobody else's".
+
+console.log("\nsubject access — a person's own copy of their data");
+{
+  const tenant = await signIn("chika.umeh@example.com");
+  const mine = await get(tenant, "/v1/me/data-export");
+
+  check("a tenant can export their own data", mine.status === 200, `got ${mine.status}`);
+  check("the export identifies the subject", mine.body?.subject?.email === "chika.umeh@example.com");
+  check("it carries their tenancy", (mine.body?.tenancies ?? []).length === 1);
+  check("it carries their charges", (mine.body?.charges ?? []).length > 0);
+
+  // Every row must belong to one of THEIR tenancies. A single foreign
+  // tenancy id here would mean the export had escaped its own policies.
+  const ownTenancies = new Set((mine.body?.tenancies ?? []).map((t) => t.id));
+  check(
+    "every charge belongs to a tenancy of theirs",
+    (mine.body?.charges ?? []).every((c) => ownTenancies.has(c.tenancyId ?? c.tenancy_id)),
+  );
+
+  check(
+    "the notice explains what is retained regardless of a deletion request",
+    typeof mine.body?.notice === "string" && /retained/i.test(mine.body.notice),
+  );
+
+  // An owner is a different shape of person: a party record, no tenancy.
+  const owner = await signIn("tolu.adebayo@example.com");
+  const theirs = await get(owner, "/v1/me/data-export");
+  check("an owner can export too", theirs.status === 200, `got ${theirs.status}`);
+  check("an owner has no tenancy of their own", (theirs.body?.tenancies ?? []).length === 0);
+  check(
+    "one person's export is not another's",
+    theirs.body?.subject?.email !== mine.body?.subject?.email,
+  );
+
+  // Staff export their OWN data, not the data they administer. An admin's
+  // export listing every tenant's ledger would be the leak this endpoint is
+  // most likely to become.
+  const admin = await signIn("adaeze@ashgroveestates.ng");
+  const staff = await get(admin, "/v1/me/data-export");
+  check("staff can export their own data", staff.status === 200, `got ${staff.status}`);
+  check("an admin's export carries their memberships", (staff.body?.organisations ?? []).length >= 1);
+  check(
+    "an admin's export does NOT contain the tenants they administer",
+    (staff.body?.charges ?? []).length === 0 && (staff.body?.tenancies ?? []).length === 0,
+  );
+
+  const anonymous = await fetch(`${API}/v1/me/data-export`);
+  check("the export requires authentication", anonymous.status === 401, `got ${anonymous.status}`);
 }
 
 // ---------------------------------------------------------------- cross-org
