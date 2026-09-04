@@ -70,7 +70,7 @@ export async function portfolioRoutes(fastify: FastifyInstance): Promise<void> {
             p.id, p.name, p.address_line, p.city, p.region, p.jurisdiction_code,
             p.property_type, p.cover_photo_url, p.year_built, p.description,
             p.application_fee_mode, p.application_fee_amount::text as fee_amount,
-            p.application_fee_currency, p.application_slug,
+            p.application_fee_currency, p.application_slug, p.applications_open,
             (select count(*) from public.units u
               where u.property_id = p.id and u.archived_at is null)::int as unit_count,
             (select count(*) from public.units u
@@ -133,7 +133,7 @@ export async function portfolioRoutes(fastify: FastifyInstance): Promise<void> {
             p.id, p.name, p.address_line, p.city, p.region, p.jurisdiction_code,
             p.property_type, p.cover_photo_url, p.year_built, p.description,
             p.application_fee_mode, p.application_fee_amount::text as fee_amount,
-            p.application_fee_currency, p.application_slug,
+            p.application_fee_currency, p.application_slug, p.applications_open,
             (select count(*) from public.units u where u.property_id = p.id
               and u.archived_at is null)::int as unit_count,
             (select count(*) from public.units u where u.property_id = p.id
@@ -343,6 +343,10 @@ function toProperty(row: Record<string, unknown>) {
         }
       : null,
     applicationSlug: row["application_slug"] as string,
+    // Whether the public form actually accepts submissions. The staff screen
+    // shows the shareable link and its QR beside this, and printing a QR for a
+    // closed property is a wasted print run.
+    applicationsOpen: row["applications_open"] as boolean,
     unitCount: row["unit_count"] as number,
     occupiedCount: row["occupied_count"] as number,
     rentRoll: (row["rent_roll"] ?? []) as Array<{ currency: "NGN" | "USD"; amount: string }>,

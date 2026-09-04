@@ -173,6 +173,7 @@ export interface Property {
   applicationFeeMode: "none" | "fixed" | "custom";
   applicationFee?: Money;
   applicationSlug: string;
+  applicationsOpen: boolean;
 }
 
 export interface Unit {

@@ -89,7 +89,7 @@ function attachListeners(page, sink) {
   });
 }
 
-async function visit(page, name, path) {
+async function visit(page, name, path, { authenticated = false } = {}) {
   const sink = { console: [], crashes: [], network: [] };
   const detach = attachListeners(page, sink);
 
@@ -145,10 +145,34 @@ async function visit(page, name, path) {
       notFound: /404|not found/i.test(text.slice(0, 400)),
       heading: document.querySelector("h1")?.textContent?.trim() ?? "",
       sample: text.trim().slice(0, 90).replace(/\s+/g, " "),
+      // The sign-in form is unmistakable, and its presence on a page that is
+      // supposed to be behind the session means the session is gone.
+      signInForm: Boolean(
+        document.querySelector('input[type="password"]') &&
+        document.querySelector('input[type="email"]'),
+      ),
     };
   });
 
   const problems = [];
+
+  /**
+   * A PAGE THAT QUIETLY BECAME THE SIGN-IN PAGE IS A FAILURE.
+   *
+   * This check was missing, and its absence produced the worst kind of result:
+   * an entire signed-in run reported eighteen consecutive "ok" lines while
+   * every one of those pages was in fact the sign-in form. The heading was
+   * non-empty, the body had text, nothing threw — so every assertion the
+   * harness made was satisfied by a page the user never asked for.
+   *
+   * Any check that can be satisfied by the login screen is not checking the
+   * thing it claims to check.
+   */
+  if (authenticated) {
+    if (probe.signInForm) problems.push("bounced to sign-in — the session was lost");
+    else if (!page.url().includes("/app")) problems.push(`redirected to ${page.url()}`);
+  }
+
   if (httpStatus >= 400) problems.push(`http ${httpStatus}`);
   if (probe.boundary) problems.push("error boundary rendered");
   if (probe.crashes) problems.push("page crashed");
@@ -182,21 +206,48 @@ try {
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1500);
 
+  /**
+   * Sign in, and be patient about it on a COLD dev server.
+   *
+   * This step had a flat 30s budget, which is ample once Vite has compiled the
+   * routes and nowhere near enough the first time it has to. On a cold server
+   * the wait expired, the run carried on unauthenticated, and every page after
+   * it was measured against the sign-in form.
+   *
+   * So: a budget sized for a cold compile, and one retry of the submit. A
+   * single dropped click should not invalidate a whole audit.
+   */
+  const landed = async (budget) => {
+    await page
+      .waitForURL((url) => url.pathname.startsWith("/app"), { timeout: budget })
+      .catch(() => {});
+    return new URL(page.url()).pathname.startsWith("/app");
+  };
+
   await page.fill('input[type="email"]', EMAIL);
   await page.fill('input[type="password"]', PASSWORD);
   await page.click('button[type="submit"]');
 
-  // The dashboard is the landing page; waiting for the URL proves the session
-  // was actually established rather than the form having merely been posted.
-  await page
-    .waitForURL((url) => url.pathname.startsWith("/app"), { timeout: 30_000 })
-    .catch(() => {});
+  if (!(await landed(90_000))) {
+    console.log("  …first attempt did not land on /app; submitting once more");
+    await page.fill('input[type="email"]', EMAIL).catch(() => {});
+    await page.fill('input[type="password"]', PASSWORD).catch(() => {});
+    await page.click('button[type="submit"]').catch(() => {});
+    await landed(90_000);
+  }
 
   await page.waitForTimeout(3000);
   await page.screenshot({ path: `${SHOTS}/00-after-signin.png`, fullPage: true }).catch(() => {});
 
   const signedIn = page.url().includes("/app");
-  record("sign in", "/", signedIn ? "ok" : "FAIL", signedIn ? `landed on ${page.url().replace(BASE, "")}` : `still on ${page.url().replace(BASE, "")}`);
+  record(
+    "sign in",
+    "/",
+    signedIn ? "ok" : "FAIL",
+    signedIn
+      ? `landed on ${page.url().replace(BASE, "")}`
+      : `still on ${page.url().replace(BASE, "")}`,
+  );
 
   if (!signedIn) {
     const body = await page.evaluate(() => document.body.innerText.slice(0, 400));
@@ -206,7 +257,7 @@ try {
   // ---------------------------------------------------------------- app pages
   console.log(`\nSigned-in pages\n${"-".repeat(60)}`);
   for (const [name, path] of STATIC_PAGES) {
-    await visit(page, name, path);
+    await visit(page, name, path, { authenticated: true });
   }
 
   // ---------------------------------------------------------------- detail pages
@@ -269,14 +320,16 @@ try {
       continue;
     }
 
-    await visit(page, name, href);
+    await visit(page, name, href, { authenticated: true });
   }
 } finally {
   const failed = results.filter((r) => r.status === "FAIL");
   const warned = results.filter((r) => r.status === "warn");
 
   console.log(`\n${"=".repeat(60)}`);
-  console.log(`${results.length - failed.length - warned.length} ok · ${warned.length} warn · ${failed.length} FAIL`);
+  console.log(
+    `${results.length - failed.length - warned.length} ok · ${warned.length} warn · ${failed.length} FAIL`,
+  );
 
   if (failed.length) {
     console.log(`\nFailures:`);

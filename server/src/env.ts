@@ -152,7 +152,7 @@ const schema = z
     REQUIRE_MFA_FOR_SENSITIVE_ACTIONS: z
       .enum(["true", "false"])
       .optional()
-      .transform((value) => value === undefined ? undefined : value === "true"),
+      .transform((value) => (value === undefined ? undefined : value === "true")),
 
     SENTRY_DSN: z.string().url().optional(),
     SENTRY_ENVIRONMENT: z.string().optional(),

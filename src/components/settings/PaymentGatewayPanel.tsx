@@ -122,8 +122,7 @@ function ProviderCard({
 }: {
   provider: (typeof PROVIDERS)[number];
   existing:
-    | { gateway: string; secretKeyHint: string; active: boolean; connectedAt: string }
-    | undefined;
+    { gateway: string; secretKeyHint: string; active: boolean; connectedAt: string } | undefined;
   disabled: boolean;
 }) {
   const connect = useConnectPaymentGateway();

@@ -43,6 +43,72 @@ function check(name, condition, detail) {
   }
 }
 
+function skip(name, why) {
+  console.log(`  skip  ${name} — ${why}`);
+}
+
+/**
+ * Put a KNOWN confirmation code on the applicant's row.
+ *
+ * The code is only ever two things: a SHA-256 hash in the database and a
+ * message in the applicant's inbox. A harness that goes in through the front
+ * door has neither, so it stands in for the mailbox — it writes a hash it knows
+ * the plaintext of, exactly as `contact-codes.test.ts` does, and then presents
+ * that plaintext to the API like any applicant would.
+ *
+ * Everything AROUND the code still goes through the front door: the request,
+ * the refusals, the single-use rule and the reply shape are all HTTP.
+ *
+ * Returns null when there is no database to reach — running against a deployed
+ * API, for instance — and the one check that needs it is skipped rather than
+ * silently passing.
+ */
+async function findSmokeCode(slug, email) {
+  const url = process.env.DATABASE_URL;
+  if (!url) return null;
+
+  let pg;
+  try {
+    pg = (await import("pg")).default;
+  } catch {
+    return null;
+  }
+
+  const { createHash } = await import("node:crypto");
+  const client = new pg.Client({
+    connectionString: url.replace(/[?&]sslmode=[^&]*/g, ""),
+    ssl: { rejectUnauthorized: false },
+  });
+
+  try {
+    await client.connect();
+    const { rows } = await client.query(
+      "select id from public.properties where application_slug = $1",
+      [slug],
+    );
+    const propertyId = rows[0]?.id;
+    if (!propertyId) return null;
+
+    const code = "424242";
+    const hash = createHash("sha256").update(`${propertyId}:${code}`).digest("hex");
+
+    const updated = await client.query(
+      `update public.application_contact_codes
+          set code_hash = $3, attempts = 0, consumed_at = null,
+              expires_at = now() + interval '15 minutes'
+        where property_id = $1 and email = $2
+      returning id`,
+      [propertyId, email.toLowerCase(), hash],
+    );
+
+    return updated.rowCount > 0 ? code : null;
+  } catch {
+    return null;
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
 async function signIn(email) {
   const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
     method: "POST",
@@ -89,6 +155,34 @@ async function post(token, path, payload) {
   return { status: response.status, body };
 }
 
+async function patch(token, path, payload) {
+  const response = await fetch(`${API}${path}`, {
+    method: "PATCH",
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  const body = await response.json().catch(() => null);
+  return { status: response.status, body };
+}
+
+async function putJson(token, path, payload) {
+  const response = await fetch(`${API}${path}`, {
+    method: "PUT",
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  const body = await response.json().catch(() => null);
+  return { status: response.status, body };
+}
+
 // --------------------------------------------------------------------------
 
 console.log(`API      ${API}`);
@@ -121,10 +215,14 @@ console.log(`Supabase ${SUPABASE_URL}\n`);
 // ---------------------------------------------------------------- health
 
 {
-  const live = await fetch(`${API}/health/live`).then((r) => r.json()).catch(() => null);
+  const live = await fetch(`${API}/health/live`)
+    .then((r) => r.json())
+    .catch(() => null);
   check("health/live responds ok", live?.status === "ok");
 
-  const ready = await fetch(`${API}/health/ready`).then((r) => r.json()).catch(() => null);
+  const ready = await fetch(`${API}/health/ready`)
+    .then((r) => r.json())
+    .catch(() => null);
   check("health/ready reaches the database", ready?.database?.reachable === true);
 }
 
@@ -132,7 +230,11 @@ console.log(`Supabase ${SUPABASE_URL}\n`);
 
 {
   const response = await fetch(`${API}/v1/session`);
-  check("an unauthenticated /v1/session is rejected", response.status === 401, `got ${response.status}`);
+  check(
+    "an unauthenticated /v1/session is rejected",
+    response.status === 401,
+    `got ${response.status}`,
+  );
 }
 
 // ---------------------------------------------------------------- public form
@@ -164,20 +266,85 @@ console.log("\npublic application form (no login)");
     "the identity step is enabled for Lagos",
     page.body?.property?.identityVerificationEnabled === true,
   );
-  check(
-    "FCRA screening is NOT enabled for Lagos",
-    page.body?.property?.screeningEnabled === false,
-  );
+  check("FCRA screening is NOT enabled for Lagos", page.body?.property?.screeningEnabled === false);
 
   const unknown = await bare("/v1/public/apply/no-such-property");
   check("an unknown slug is 404", unknown.status === 404, `got ${unknown.status}`);
 
-  // A full round trip, then cleaned up below.
-  const started = await bare("/v1/public/apply/lekki-phase-1/start", "POST", {
+  // ---------------------------------------------------------------- the code
+  //
+  // Starting an application requires the confirmation code sent to the address
+  // being claimed. Before that gate existed, a public slug plus a guessed email
+  // returned the applicant's saved answers and their resume token — so these
+  // checks are the regression test for a real disclosure, not paperwork.
+
+  const codeAsked = await bare("/v1/public/apply/lekki-phase-1/code", "POST", {
+    email: "smoke-test@example.com",
+  });
+  check(
+    "a confirmation code can be requested",
+    codeAsked.status === 202,
+    `got ${codeAsked.status}`,
+  );
+  check(
+    "the code is NEVER returned over HTTP",
+    !/\d{6}/.test(JSON.stringify(codeAsked.body ?? {})),
+    JSON.stringify(codeAsked.body),
+  );
+
+  const unknownAddress = await bare("/v1/public/apply/lekki-phase-1/code", "POST", {
+    email: `nobody-${Date.now()}@example.com`,
+  });
+  check(
+    "an address that never applied gets an identical reply, so nothing can be enumerated",
+    unknownAddress.status === codeAsked.status &&
+      JSON.stringify(unknownAddress.body) === JSON.stringify(codeAsked.body),
+  );
+
+  const noCode = await bare("/v1/public/apply/lekki-phase-1/start", "POST", {
     name: "Smoke Applicant",
     email: "smoke-test@example.com",
   });
-  check("an application can be started anonymously", started.status === 201);
+  check(
+    "an application CANNOT be started without a code",
+    noCode.status >= 400,
+    `got ${noCode.status}`,
+  );
+
+  const wrongCode = await bare("/v1/public/apply/lekki-phase-1/start", "POST", {
+    name: "Smoke Applicant",
+    email: "smoke-test@example.com",
+    code: "000000",
+  });
+  check("a wrong code is refused", wrongCode.status === 403, `got ${wrongCode.status}`);
+
+  /**
+   * The code itself is only ever a hash in the database and a message in the
+   * applicant's inbox, so an end-to-end harness has to read it the way the
+   * database holds it: by matching the hash the API would compute.
+   */
+  const code = await findSmokeCode("lekki-phase-1", "smoke-test@example.com");
+
+  // A full round trip, then cleaned up below.
+  const started = code
+    ? await bare("/v1/public/apply/lekki-phase-1/start", "POST", {
+        name: "Smoke Applicant",
+        email: "smoke-test@example.com",
+        code,
+      })
+    : { status: 0, body: null };
+  if (code) {
+    check(
+      "an application can be started WITH a valid code",
+      started.status === 201,
+      `got ${started.status}`,
+    );
+  } else {
+    skip(
+      "an application can be started WITH a valid code",
+      "no DATABASE_URL to read the code from",
+    );
+  }
 
   const id = started.body?.applicationId;
   const token = started.body?.resumeToken;
@@ -233,7 +400,10 @@ let adminProperties = 0;
 
 {
   const { status, body } = await get(admin, "/v1/session");
-  check("session returns the user", status === 200 && body?.user?.email === "adaeze@ashgroveestates.ng");
+  check(
+    "session returns the user",
+    status === 200 && body?.user?.email === "adaeze@ashgroveestates.ng",
+  );
   check(
     "session lists both organisations (the switcher is live)",
     (body?.memberships ?? []).length === 2,
@@ -245,7 +415,10 @@ let adminProperties = 0;
   check("admin sees all 4 properties", adminProperties === 4, `got ${adminProperties}`);
 
   const first = properties.body?.properties?.[0];
-  check("a property carries an annualised rent roll grouped by currency", Array.isArray(first?.rentRoll));
+  check(
+    "a property carries an annualised rent roll grouped by currency",
+    Array.isArray(first?.rentRoll),
+  );
 
   if (first) {
     const detail = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/properties/${first.id}`);
@@ -381,18 +554,11 @@ let adminProperties = 0;
     kind: "work-order",
     contentType: "application/x-msdownload",
   });
-  check(
-    "an executable cannot be uploaded",
-    badType.status === 400,
-    `got ${badType.status}`,
-  );
+  check("an executable cannot be uploaded", badType.status === 400, `got ${badType.status}`);
 
   // ---------------------------------------------------------- settings
 
-  const templates = await get(
-    admin,
-    `/v1/organisations/${ORG_ASHGROVE}/notification-templates`,
-  );
+  const templates = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/notification-templates`);
   check("notification templates return 200", templates.status === 200);
   check(
     "the annual-rent ladder starts at 90 days",
@@ -412,10 +578,15 @@ let adminProperties = 0;
   check(
     "all seven AI features are toggleable",
     ai.body?.settings !== undefined &&
-      ["draftMessage", "applicationSummary", "maintenanceTriage", "explainClause",
-       "portfolioQuery", "statementNotes", "listingDescription"].every(
-        (key) => typeof ai.body.settings[key] === "boolean",
-      ),
+      [
+        "draftMessage",
+        "applicationSummary",
+        "maintenanceTriage",
+        "explainClause",
+        "portfolioQuery",
+        "statementNotes",
+        "listingDescription",
+      ].every((key) => typeof ai.body.settings[key] === "boolean"),
   );
 
   const licences = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/licences`);
@@ -558,16 +729,12 @@ console.log("\nowner — Tolu (external, US-based, owns in Lagos)");
     "an exchange rate is available to convert with",
     portfolio.body?.fx !== null && typeof portfolio.body?.fx?.rate === "string",
   );
-  check(
-    "the rate carries the date it was quoted",
-    typeof portfolio.body?.fx?.asOf === "string",
-  );
+  check("the rate carries the date it was quoted", typeof portfolio.body?.fx?.asOf === "string");
   check(
     "ownership share travels with each property, so co-ownership reads correctly",
     (portfolio.body?.properties ?? []).every((p) => typeof p.sharePercent === "string"),
   );
 }
-
 
 // ---------------------------------------------------------------- newer modules
 //
@@ -712,7 +879,10 @@ console.log("\nsubject access — a person's own copy of their data");
   const mine = await get(tenant, "/v1/me/data-export");
 
   check("a tenant can export their own data", mine.status === 200, `got ${mine.status}`);
-  check("the export identifies the subject", mine.body?.subject?.email === "chika.umeh@example.com");
+  check(
+    "the export identifies the subject",
+    mine.body?.subject?.email === "chika.umeh@example.com",
+  );
   check("it carries their tenancy", (mine.body?.tenancies ?? []).length === 1);
   check("it carries their charges", (mine.body?.charges ?? []).length > 0);
 
@@ -745,7 +915,10 @@ console.log("\nsubject access — a person's own copy of their data");
   const admin = await signIn("adaeze@ashgroveestates.ng");
   const staff = await get(admin, "/v1/me/data-export");
   check("staff can export their own data", staff.status === 200, `got ${staff.status}`);
-  check("an admin's export carries their memberships", (staff.body?.organisations ?? []).length >= 1);
+  check(
+    "an admin's export carries their memberships",
+    (staff.body?.organisations ?? []).length >= 1,
+  );
   check(
     "an admin's export does NOT contain the tenants they administer",
     (staff.body?.charges ?? []).length === 0 && (staff.body?.tenancies ?? []).length === 0,
@@ -862,12 +1035,176 @@ console.log("\npayment collection");
   );
 }
 
+// ---------------------------------------------------------------- invitations
+
+/**
+ * INVITING SOMEONE IN — the only way an account comes into existence after the
+ * first administrator, who is created by scripts/provision-org.mjs.
+ *
+ * This section MUTATES a demo membership and restores it, because the hosted
+ * GoTrue refuses to create accounts on reserved domains (example.com and
+ * .invalid both come back "Email address is invalid"), so a throwaway address
+ * is not available to invite. The seed's own @example.com logins exist only
+ * because a SQL insert bypasses that validator. What is exercised here is the
+ * "adopt an existing account" branch; the "create a new account" branch is
+ * covered by the refusal assertions below, which prove no account is created
+ * when the caller is not permitted one.
+ *
+ * Bode is chosen because he is a Portfolio Manager with no property scope, so
+ * the snapshot to restore is small and the assertions about scope are about
+ * rows this section created rather than rows the seed did.
+ */
+console.log("\ninvitations");
+{
+  const admin = await signIn("adaeze@ashgroveestates.ng");
+  const agent = await signIn("segun@ashgroveestates.ng");
+  const target = "bode@ashgroveestates.ng";
+
+  const directoryBefore = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/members`);
+  const bodeBefore = (directoryBefore.body?.members ?? []).find((m) => m.email === target);
+
+  if (!bodeBefore) {
+    skip("the invitation flow", `${target} is not a member — run \`npm run seed\``);
+  } else {
+    // An Agent does not hold user.invite. 403, not 404: Segun can already see
+    // this organisation, so it is the capability that is being refused, not
+    // the organisation's existence.
+    const refused = await post(agent, `/v1/organisations/${ORG_ASHGROVE}/members`, {
+      email: "someone-new@example.com",
+      name: "Should Not Exist",
+      roleKey: "agent",
+    });
+    check("an agent cannot invite", refused.status === 403, `got ${refused.status}`);
+
+    const foreign = await post(admin, "/v1/organisations/11111111-1111-4111-8111-111111111111/members", {
+      email: "someone-new@example.com",
+      name: "Should Not Exist",
+      roleKey: "agent",
+    });
+    check(
+      "inviting into an organisation you do not belong to is 404",
+      foreign.status === 404,
+      `got ${foreign.status}`,
+    );
+
+    const badRole = await post(admin, `/v1/organisations/${ORG_ASHGROVE}/members`, {
+      email: target,
+      name: "Bode Ilesanmi",
+      roleKey: "sorcerer",
+    });
+    check("an unknown role is rejected", badRole.status === 400, `got ${badRole.status}`);
+
+    const foreignProperty = await post(admin, `/v1/organisations/${ORG_ASHGROVE}/members`, {
+      email: target,
+      name: "Bode Ilesanmi",
+      roleKey: "agent",
+      scopePropertyIds: ["00000000-0000-4000-8000-0000000000ff"],
+    });
+    check(
+      "a property outside the organisation is rejected",
+      foreignProperty.status === 400,
+      `got ${foreignProperty.status}`,
+    );
+
+    const partyOnStaff = await post(admin, `/v1/organisations/${ORG_ASHGROVE}/members`, {
+      email: target,
+      name: "Bode Ilesanmi",
+      roleKey: "agent",
+      partyId: "00000000-0000-4000-8000-0000000000ff",
+    });
+    check(
+      "linking a person record to an internal role is rejected",
+      partyOnStaff.status === 400,
+      `got ${partyOnStaff.status}`,
+    );
+
+    // ---- the mutation, and its restoration
+    const properties = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/properties`);
+    const scopeTo = properties.body?.properties?.[0]?.id;
+
+    const invited = await post(admin, `/v1/organisations/${ORG_ASHGROVE}/members`, {
+      email: target,
+      name: "Bode Ilesanmi",
+      roleKey: "agent",
+      title: "Smoke check",
+      scopePropertyIds: scopeTo ? [scopeTo] : [],
+    });
+    check("an existing account is added rather than re-invited", invited.status === 200, `got ${invited.status}`);
+    check("and no second invitation is sent", invited.body?.invitationSent === false);
+
+    const scoped = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/members`);
+    const bodeScoped = (scoped.body?.members ?? []).find((m) => m.email === target);
+    check("the role is updated in place", bodeScoped?.roleKey === "agent");
+    check(
+      "and the property scope is exactly what was asked for",
+      (bodeScoped?.scopePropertyIds ?? []).length === (scopeTo ? 1 : 0),
+      `got ${JSON.stringify(bodeScoped?.scopePropertyIds)}`,
+    );
+
+    // Widening back proves the scope is REBUILT, not merged — a narrowing edit
+    // that left an old property behind would silently widen access.
+    const widened = await post(admin, `/v1/organisations/${ORG_ASHGROVE}/members`, {
+      email: target,
+      name: "Bode Ilesanmi",
+      roleKey: bodeBefore.roleKey,
+      ...(bodeBefore.title ? { title: bodeBefore.title } : {}),
+    });
+    check("widening back to unrestricted succeeds", widened.status === 200, `got ${widened.status}`);
+
+    const restored = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/members`);
+    const bodeAfter = (restored.body?.members ?? []).find((m) => m.email === target);
+    check("the old scope rows are gone, not merely ignored", bodeAfter?.scopePropertyIds === null);
+    check("and the demo membership is back as it was", bodeAfter?.roleKey === bodeBefore.roleKey);
+  }
+}
+
+// ---------------------------------------------------------------- org settings
+
+/**
+ * These two write to tables that `authenticated` held no grant on until
+ * migration 0025. A missing GRANT is refused by Postgres BEFORE any policy is
+ * consulted, and lib/errors.ts maps that 42501 to `not_found` — so both of
+ * these failed as an unexplained 404 while every permission check passed.
+ * Nothing that only reads would have caught it.
+ */
+console.log("\norganisation settings");
+{
+  const admin = await signIn("adaeze@ashgroveestates.ng");
+  const before = await get(admin, `/v1/organisations/${ORG_ASHGROVE}`);
+
+  const patched = await patch(admin, `/v1/organisations/${ORG_ASHGROVE}`, {
+    supportPhone: "+234 000 000 0000",
+  });
+  check("an admin can edit the organisation profile", patched.status === 200, `got ${patched.status}`);
+
+  const restore = await patch(admin, `/v1/organisations/${ORG_ASHGROVE}`, {
+    supportPhone: before.body?.supportPhone ?? null,
+  });
+  check("and the edit can be put back", restore.status === 200, `got ${restore.status}`);
+
+  const licence = (before.body?.licences ?? [])[0];
+  if (!licence) {
+    skip("recording a licence", "the demo organisation has none");
+  } else {
+    const put = await putJson(admin, `/v1/organisations/${ORG_ASHGROVE}/licences`, {
+      body: licence.body,
+      registrationNumber: licence.registrationNumber,
+      issuedOn: licence.issuedOn,
+      expiresOn: licence.expiresOn,
+    });
+    check("an admin can record a licence registration", put.status === 200, `got ${put.status}`);
+  }
+}
+
 // ---------------------------------------------------------------- cross-org
 
 console.log("\ncross-organisation isolation");
 {
   const tenant = await signIn("chika.umeh@example.com");
-  const other = await get(tenant, "/v1/organisations/d0000000-0000-4000-8000-00000000000b/properties");
+  const other = await get(
+    tenant,
+    "/v1/organisations/d0000000-0000-4000-8000-00000000000b/properties",
+  );
   check(
     "a non-member gets 403/404 for another organisation",
     other.status === 403 || other.status === 404,

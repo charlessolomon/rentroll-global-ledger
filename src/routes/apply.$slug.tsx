@@ -119,7 +119,28 @@ function PublicApplication() {
     }
   }, [slug]);
 
-  const start = useMutation<Draft, ApiError, { name: string; email: string; phone: string }>({
+  /**
+   * The contact step has two halves: give us your details, then prove the
+   * address is yours. `codeSent` decides which half is on screen.
+   *
+   * This is not ceremony. Without it, anyone who knew this property's public
+   * link and guessed an applicant's email was handed that applicant's saved
+   * answers and their resume token — so the code is what makes the address a
+   * claim they have proved rather than one they typed.
+   */
+  const [codeSent, setCodeSent] = useState(false);
+  const [code, setCode] = useState("");
+
+  const requestCode = useMutation<unknown, ApiError, { email: string; channel: "email" }>({
+    mutationFn: (body) => publicFetch(`/v1/public/apply/${slug}/code`, { method: "POST", body }),
+    onSuccess: () => setCodeSent(true),
+  });
+
+  const start = useMutation<
+    Draft,
+    ApiError,
+    { name: string; email: string; phone: string; code: string }
+  >({
     mutationFn: (body) => publicFetch(`/v1/public/apply/${slug}/start`, { method: "POST", body }),
     onSuccess: (result) => {
       setDraft(result);
@@ -313,7 +334,15 @@ function PublicApplication() {
                 type="email"
                 inputMode="email"
                 value={answers["email"] ?? ""}
-                onChange={(e) => set("email", e.target.value)}
+                onChange={(e) => {
+                  set("email", e.target.value);
+                  // The code was sent to the PREVIOUS address. Leaving the code
+                  // box on screen after the address changes invites someone to
+                  // type a code that cannot match, and to read the resulting
+                  // refusal as the code being wrong rather than stale.
+                  setCodeSent(false);
+                  setCode("");
+                }}
                 className="h-11"
               />
             </Field>
@@ -327,22 +356,78 @@ function PublicApplication() {
               />
             </Field>
 
-            {start.error ? <Problem message={start.error.message} /> : null}
+            {!codeSent ? (
+              <>
+                {requestCode.error ? <Problem message={requestCode.error.message} /> : null}
 
-            <Button
-              className="h-12 w-full"
-              disabled={!answers["name"] || !answers["email"] || start.isPending}
-              onClick={() =>
-                start.mutate({
-                  name: answers["name"] ?? "",
-                  email: answers["email"] ?? "",
-                  phone: answers["phone"] ?? "",
-                })
-              }
-            >
-              {start.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              Start my application <ArrowRight className="ml-1.5 h-4 w-4" />
-            </Button>
+                <Button
+                  className="h-12 w-full"
+                  disabled={!answers["name"] || !answers["email"] || requestCode.isPending}
+                  onClick={() =>
+                    requestCode.mutate({ email: answers["email"] ?? "", channel: "email" })
+                  }
+                >
+                  {requestCode.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  Send me a code <ArrowRight className="ml-1.5 h-4 w-4" />
+                </Button>
+              </>
+            ) : (
+              <>
+                {/* Plain language. The applicant is not thinking about
+                    verification, only about getting into the form. */}
+                <div className="rounded-lg border border-border bg-muted/40 p-3.5 text-sm">
+                  We sent a 6-digit code to <span className="font-medium">{answers["email"]}</span>.
+                  Enter it below to continue. It expires in 15 minutes.
+                </div>
+
+                <Field id="code" label="Your 6-digit code">
+                  <Input
+                    id="code"
+                    // A numeric keypad on a phone, and the browser's own SMS /
+                    // email autofill where the platform offers it.
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={7}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    className="h-11 text-center font-mono text-lg tracking-[0.4em]"
+                  />
+                </Field>
+
+                {start.error ? <Problem message={start.error.message} /> : null}
+
+                <Button
+                  className="h-12 w-full"
+                  disabled={code.replace(/\s+/g, "").length !== 6 || start.isPending}
+                  onClick={() =>
+                    start.mutate({
+                      name: answers["name"] ?? "",
+                      email: answers["email"] ?? "",
+                      phone: answers["phone"] ?? "",
+                      code,
+                    })
+                  }
+                >
+                  {start.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  Start my application <ArrowRight className="ml-1.5 h-4 w-4" />
+                </Button>
+
+                {/* A code that never arrives is the commonest way this step
+                    strands someone, so the way out is on screen rather than
+                    requiring them to reload and retype everything. */}
+                <button
+                  type="button"
+                  className="w-full py-2 text-sm text-muted-foreground underline underline-offset-4"
+                  disabled={requestCode.isPending}
+                  onClick={() => {
+                    setCode("");
+                    requestCode.mutate({ email: answers["email"] ?? "", channel: "email" });
+                  }}
+                >
+                  {requestCode.isPending ? "Sending…" : "Send it again, or use a different email"}
+                </button>
+              </>
+            )}
           </section>
         ) : null}
 

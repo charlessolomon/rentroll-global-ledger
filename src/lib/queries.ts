@@ -105,6 +105,8 @@ export interface PropertySummary {
   applicationFeeMode: "none" | "fixed" | "custom";
   applicationFee: Money | null;
   applicationSlug: string;
+  /** Whether the public form accepts submissions for this property. */
+  applicationsOpen: boolean;
   unitCount: number;
   occupiedCount: number;
   /** Annualised contracted rent, grouped by currency. Never summed across. */
@@ -3302,5 +3304,40 @@ export function useCollectPayment() {
   >({
     mutationFn: (body) =>
       apiFetch(`/v1/organisations/${orgId}/payments/collect`, { method: "POST", body }),
+  });
+}
+
+/**
+ * Invites someone into the organisation.
+ *
+ * Requires user.invite, which is a step-up permission: in production the API
+ * refuses it without a second factor and answers `mfa_required`, so the caller
+ * has to surface that rather than treating it as a generic failure.
+ *
+ * scopePropertyIds omitted or null means unrestricted. An empty array is a
+ * member who reaches no property at all, which is a real thing to want and not
+ * the same as unrestricted.
+ */
+export function useInviteMember() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { membershipId: string; userId: string; email: string; invitationSent: boolean },
+    ApiError,
+    {
+      email: string;
+      name: string;
+      roleKey: string;
+      title?: string;
+      scopePropertyIds?: string[] | null;
+      partyId?: string;
+    }
+  >({
+    mutationFn: (body) => apiFetch(`/v1/organisations/${orgId}/members`, { method: "POST", body }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.members(orgId) });
+    },
   });
 }

@@ -28,6 +28,13 @@ begin;
 -- Ordered by dependency. Deleting the organisations would cascade most of
 -- this, but several tables are ON DELETE RESTRICT on purpose (you should not
 -- be able to erase a ledger by deleting a customer), so they go first.
+-- payment_intents is ON DELETE RESTRICT against tenancies, so it has to go
+-- before them. It was missed when online collection was added, which made the
+-- seed non-idempotent in a way that only appeared once someone had exercised
+-- payments: `npm run smoke` records an intent, and every later `npm run seed`
+-- then failed on payment_intents_tenancy_id_fkey. Running the documented tests
+-- broke the documented reset.
+delete from public.payment_intents       where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.allocations           where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.payments              where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.charges               where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');

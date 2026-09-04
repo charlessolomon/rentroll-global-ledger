@@ -64,7 +64,9 @@ function thrownBy(run: () => void): AppError {
 
 describe("step-up authentication", () => {
   it.each([...STEP_UP_PERMISSIONS])("refuses %s on a single-factor session", (permission) => {
-    const error = thrownBy(() => requireAssurance(context({ assuranceLevel: "aal1" }), permission, true));
+    const error = thrownBy(() =>
+      requireAssurance(context({ assuranceLevel: "aal1" }), permission, true),
+    );
 
     expect(error.code).toBe("mfa_required");
     // 403, not 401: signing in again with the same one factor would not help,
@@ -73,7 +75,9 @@ describe("step-up authentication", () => {
   });
 
   it.each([...STEP_UP_PERMISSIONS])("allows %s once a second factor is present", (permission) => {
-    expect(() => requireAssurance(context({ assuranceLevel: "aal2" }), permission, true)).not.toThrow();
+    expect(() =>
+      requireAssurance(context({ assuranceLevel: "aal2" }), permission, true),
+    ).not.toThrow();
   });
 
   it("refuses when the token carries no assurance claim at all", () => {
@@ -95,7 +99,9 @@ describe("step-up authentication", () => {
   ] as Permission[])("does NOT interrupt %s", (permission) => {
     // The agent recording forty transfers on a Monday morning is not the
     // threat model, and gating this would get step-up switched off entirely.
-    expect(() => requireAssurance(context({ assuranceLevel: "aal1" }), permission, true)).not.toThrow();
+    expect(() =>
+      requireAssurance(context({ assuranceLevel: "aal1" }), permission, true),
+    ).not.toThrow();
   });
 
   it("covers exactly the four irreversible or privilege-granting actions", () => {
@@ -133,7 +139,9 @@ describe("the switch itself", () => {
 
   it("is off by default outside production, so local work is not gated", () => {
     // The default argument reads configuration; this suite runs as development.
-    expect(() => requireAssurance(context({ assuranceLevel: "aal1" }), "payment.void")).not.toThrow();
+    expect(() =>
+      requireAssurance(context({ assuranceLevel: "aal1" }), "payment.void"),
+    ).not.toThrow();
   });
 });
 

@@ -137,13 +137,36 @@ export async function buildApp(): Promise<FastifyInstance> {
     maxAge: 86_400,
   });
 
+  // Registered BEFORE the rate limiter, and that order is load-bearing — see
+  // the keyGenerator below.
+  await app.register(authPlugin);
+
   await app.register(rateLimit, {
     global: true,
     max: env.RATE_LIMIT_MAX,
     timeWindow: env.RATE_LIMIT_WINDOW_MS,
-    // Authenticated callers are bucketed per user; anonymous ones per IP. An
-    // office behind one NAT address would otherwise throttle itself.
-    keyGenerator: (request) => request.auth?.id ?? request.ip,
+    /**
+     * Authenticated callers are bucketed per user; anonymous ones per IP. An
+     * office behind one NAT address would otherwise throttle itself.
+     *
+     * THIS HAS TO RESOLVE THE CALLER ITSELF. Reading `request.auth` here does
+     * not work and silently did nothing: the limiter picks its key in
+     * `onRequest`, while every route establishes identity by calling
+     * `requireAuth` inside its own handler, which runs later. So `request.auth`
+     * was always undefined, the per-user branch was dead code, and every signed
+     * in user in a Lagos office shared one 300/minute bucket — the exact
+     * self-throttling the comment claimed to prevent. It measured as shared:
+     * a second user's first request continued the first user's count.
+     *
+     * `optionalAuth` verifies the token locally (no network, ~1ms) and memoises
+     * the result on the request, so the `requireAuth` in the handler reuses it
+     * rather than verifying twice. An absent or unverifiable token falls back to
+     * the IP, which is the correct bucket for a caller with no identity.
+     */
+    keyGenerator: async (request) => {
+      const user = await app.optionalAuth(request).catch(() => null);
+      return user?.id ?? request.ip;
+    },
     // NOTE: in-process counters. Running more than one instance on Render
     // multiplies the effective limit by the instance count; move to the Redis
     // store before scaling horizontally.
@@ -161,7 +184,6 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   await app.register(errorHandlerPlugin);
-  await app.register(authPlugin);
 
   // ------------------------------------------------------------- routes
 

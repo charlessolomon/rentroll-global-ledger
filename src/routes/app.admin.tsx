@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ScrollText, ShieldCheck, Users } from "lucide-react";
+import { useState } from "react";
+import { ScrollText, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState, SectionHeading } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
@@ -12,6 +13,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Button } from "@/components/ui/button";
+import { InviteMemberDialog } from "@/components/admin/InviteMemberDialog";
 import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
 import { useAiDrafts, useAuditLog, useMembers } from "@/lib/queries";
 import { useCan } from "@/lib/session-context";
@@ -31,11 +34,25 @@ export const Route = createFileRoute("/app/admin")({
 
 function AdminPage() {
   const canViewAudit = useCan("audit.view");
+  const canInvite = useCan("user.invite");
   const members = useMembers();
   const audit = useAuditLog();
+  const [inviting, setInviting] = useState(false);
 
   return (
-    <AppShell title="Administration" subtitle="Users, roles and the audit trail">
+    <AppShell
+      title="Administration"
+      subtitle="Users, roles and the audit trail"
+      actions={
+        canInvite ? (
+          <Button onClick={() => setInviting(true)}>
+            <UserPlus className="mr-1.5 h-4 w-4" /> Invite someone
+          </Button>
+        ) : undefined
+      }
+    >
+      <InviteMemberDialog open={inviting} onOpenChange={setInviting} />
+
       <section className="rounded-xl border border-border bg-card p-5 shadow-plate">
         <SectionHeading
           title="Users and roles"
@@ -53,6 +70,13 @@ function AdminPage() {
               icon={<Users className="h-7 w-7" />}
               title="No members"
               body="Invite colleagues to give them access."
+              action={
+                canInvite ? (
+                  <Button onClick={() => setInviting(true)}>
+                    <UserPlus className="mr-1.5 h-4 w-4" /> Invite someone
+                  </Button>
+                ) : undefined
+              }
             />
           }
         >

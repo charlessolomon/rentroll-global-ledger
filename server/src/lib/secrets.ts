@@ -114,11 +114,7 @@ export function decryptSecret(encoded: string, organisationId: string): string {
   }
 
   const [, ivPart, tagPart, dataPart] = parts;
-  const decipher = createDecipheriv(
-    ALGORITHM,
-    masterKey(),
-    Buffer.from(ivPart!, "base64url"),
-  );
+  const decipher = createDecipheriv(ALGORITHM, masterKey(), Buffer.from(ivPart!, "base64url"));
   decipher.setAAD(Buffer.from(organisationId, "utf8"));
   decipher.setAuthTag(Buffer.from(tagPart!, "base64url"));
 

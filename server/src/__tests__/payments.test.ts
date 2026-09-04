@@ -90,7 +90,9 @@ describe("Stripe webhook verification", () => {
 
   it("refuses a signature made with the wrong secret", () => {
     const body = stripeBody();
-    expect(stripe.verifyWebhook(body, stripeHeaders(body, "whsec_someone_elses"), credentials)).toBeNull();
+    expect(
+      stripe.verifyWebhook(body, stripeHeaders(body, "whsec_someone_elses"), credentials),
+    ).toBeNull();
   });
 
   it("refuses a replayed event outside the timestamp tolerance", () => {
@@ -99,7 +101,9 @@ describe("Stripe webhook verification", () => {
     const body = stripeBody();
     const old = nowSeconds() - 3600;
 
-    expect(stripe.verifyWebhook(body, stripeHeaders(body, WEBHOOK_SECRET, old), credentials)).toBeNull();
+    expect(
+      stripe.verifyWebhook(body, stripeHeaders(body, WEBHOOK_SECRET, old), credentials),
+    ).toBeNull();
   });
 
   it("accepts either signature while a secret is being rotated", () => {
@@ -129,7 +133,9 @@ describe("Stripe webhook verification", () => {
   it("treats an async success as money received", () => {
     const body = JSON.stringify({
       type: "checkout.session.async_payment_succeeded",
-      data: { object: { id: "cs_1", client_reference_id: "rr_abc", amount_total: 100, currency: "usd" } },
+      data: {
+        object: { id: "cs_1", client_reference_id: "rr_abc", amount_total: 100, currency: "usd" },
+      },
     });
     expect(stripe.verifyWebhook(body, stripeHeaders(body), credentials)?.succeeded).toBe(true);
   });
@@ -137,7 +143,9 @@ describe("Stripe webhook verification", () => {
   it("reports an async failure as a failure, not as nothing", () => {
     const body = JSON.stringify({
       type: "checkout.session.async_payment_failed",
-      data: { object: { id: "cs_1", client_reference_id: "rr_abc", amount_total: 100, currency: "usd" } },
+      data: {
+        object: { id: "cs_1", client_reference_id: "rr_abc", amount_total: 100, currency: "usd" },
+      },
     });
     const event = stripe.verifyWebhook(body, stripeHeaders(body), credentials);
 
@@ -178,7 +186,12 @@ describe("Paystack webhook verification", () => {
   it("carries the provider's words on a failure", () => {
     const body = JSON.stringify({
       event: "charge.failed",
-      data: { reference: "rr_abc", amount: 100, currency: "NGN", gateway_response: "Insufficient funds" },
+      data: {
+        reference: "rr_abc",
+        amount: 100,
+        currency: "NGN",
+        gateway_response: "Insufficient funds",
+      },
     });
     const event = paystack.verifyWebhook(body, paystackHeaders(body), credentials);
 

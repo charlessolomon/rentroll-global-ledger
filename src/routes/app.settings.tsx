@@ -326,7 +326,7 @@ function LicencePanel() {
                 </div>
                 <div className="text-right">
                   <div className="tabular text-sm">{formatDate(licence.expiresOn)}</div>
-                  {/* 60 and 30 days, per the spec's warning schedule. */}
+                  {/* Warn at 60 and 30 days. */}
                   {licence.daysUntilExpiry < 0 ? (
                     <Pill tone="overdue">
                       <TriangleAlert className="h-3 w-3" /> Expired

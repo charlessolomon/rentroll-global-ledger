@@ -31,7 +31,9 @@ async function timed(label, run, n = 7) {
   }
   samples.sort((a, b) => a - b);
   const median = samples[Math.floor(n / 2)];
-  console.log(`${label.padEnd(24)}${String(median).padStart(5)} ms   (${samples[0]}–${samples[n - 1]})`);
+  console.log(
+    `${label.padEnd(24)}${String(median).padStart(5)} ms   (${samples[0]}–${samples[n - 1]})`,
+  );
   return median;
 }
 
@@ -49,8 +51,20 @@ const batched = await timed("6× set_config, batched", () =>
   client.query(
     `select set_config($1,$2,true), set_config($3,$4,true), set_config($5,$6,true),
             set_config($7,$8,true), set_config($9,$10,true), set_config($11,$12,true)`,
-    ["rentroll.probe_a", "x", "rentroll.probe_b", "x", "rentroll.probe_c", "x",
-     "rentroll.probe_d", "x", "rentroll.probe_e", "x", "rentroll.probe_f", "x"],
+    [
+      "rentroll.probe_a",
+      "x",
+      "rentroll.probe_b",
+      "x",
+      "rentroll.probe_c",
+      "x",
+      "rentroll.probe_d",
+      "x",
+      "rentroll.probe_e",
+      "x",
+      "rentroll.probe_f",
+      "x",
+    ],
   ),
 );
 

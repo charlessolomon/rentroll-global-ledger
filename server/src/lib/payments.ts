@@ -207,7 +207,8 @@ export class StripeGateway implements PaymentGateway {
 
     const reference =
       (object["client_reference_id"] as string) ??
-      ((object["metadata"] as Record<string, string>)?.["rentroll_reference"] ?? "");
+      (object["metadata"] as Record<string, string>)?.["rentroll_reference"] ??
+      "";
     if (!reference) return null;
 
     return {
@@ -347,8 +348,7 @@ export function peekReference(rawBody: string, key: GatewayKey): string | null {
       ? ((data["object"] as Record<string, unknown> | undefined)?.["client_reference_id"] ??
         (
           (data["object"] as Record<string, unknown> | undefined)?.["metadata"] as
-            | Record<string, string>
-            | undefined
+            Record<string, string> | undefined
         )?.["rentroll_reference"])
       : data["reference"];
 

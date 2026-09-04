@@ -14,20 +14,15 @@ import { useSession } from "@/lib/session-context";
  * Development affordance only. import.meta.env.DEV means this component never
  * reaches a production bundle.
  *
- * WHAT THIS NO LONGER DOES, AND WHY
+ * It switches between the organisations the signed-in person ACTUALLY belongs
+ * to — a real product feature, since one person may consult for several
+ * agencies — and every switch is revalidated server-side on the next request.
  *
- * It used to sign in as ANY user in the seed data, which worked because the
- * session was a userId in localStorage. With real authentication it cannot,
- * and it must not: impersonation decided in the browser is exactly the hole
- * the four access-control layers exist to close. A client that could choose
- * whose data it sees would make every policy behind it decorative.
- *
- * What remains is honest — switching between the organisations the signed-in
- * person ACTUALLY belongs to, which is a real product feature (a person may
- * consult for several agencies) and is validated server-side on every request.
- *
- * To exercise another role, sign in as someone who holds it. Seed accounts for
- * that live in supabase/seed.sql and exist only in local databases.
+ * It deliberately cannot impersonate another user. Impersonation decided in
+ * the browser is exactly the hole the four access-control layers exist to
+ * close: a client that could choose whose data it sees would make every policy
+ * behind it decorative. To exercise another role, sign in as someone holding
+ * it.
  */
 export function DevRoleSwitcher() {
   const { session, membership, organisations, organisation, switchOrganisation } = useSession();

@@ -79,7 +79,9 @@ await page.waitForTimeout(25_000);
 console.log(`\nAPI calls made by this page:`);
 if (calls.length === 0) console.log("  (none — the page made no API request at all)");
 for (const call of calls) {
-  console.log(`  ${String(call.status).padEnd(7)} ${call.url}${call.error ? `  ${call.error}` : ""}`);
+  console.log(
+    `  ${String(call.status).padEnd(7)} ${call.url}${call.error ? `  ${call.error}` : ""}`,
+  );
 }
 
 const state = await page.evaluate(() => {

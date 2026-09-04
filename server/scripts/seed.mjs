@@ -59,7 +59,12 @@ try {
     const upto = sql.slice(0, Number(error.position));
     const line = upto.split("\n").length;
     console.error(`AT: line ${line}`);
-    console.error(sql.split("\n").slice(Math.max(0, line - 4), line + 2).join("\n"));
+    console.error(
+      sql
+        .split("\n")
+        .slice(Math.max(0, line - 4), line + 2)
+        .join("\n"),
+    );
   }
   process.exitCode = 1;
 } finally {

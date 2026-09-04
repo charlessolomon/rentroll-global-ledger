@@ -5,6 +5,15 @@ import { withElevated } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
 import { badRequest, forbidden, notFound, unprocessable } from "../../lib/errors.js";
 import { env } from "../../env.js";
+import { notificationProvider } from "../../lib/notify.js";
+import {
+  CODE_TTL_MINUTES,
+  MAX_ATTEMPTS,
+  codeMatches,
+  codeMessage,
+  generateCode,
+  hashCode,
+} from "../../lib/contact-codes.js";
 
 /**
  * THE PUBLIC APPLICATION FORM.
@@ -165,6 +174,151 @@ export async function publicRoutes(fastify: FastifyInstance): Promise<void> {
     },
   );
 
+  // ------------------------------------------------------- confirm the contact
+
+  /**
+   * Send a confirmation code to the address the applicant typed.
+   *
+   * THIS IS THE STEP THAT MAKES THE EMAIL A PROVEN CLAIM. Before it existed,
+   * `start` treated "knows the address" as proof of identity and handed back
+   * the saved answers and resume token of whoever owned it — so a public slug
+   * plus a guessed email was a complete read AND write of a stranger's
+   * application. The code closes that by moving the proof into a channel only
+   * the applicant controls.
+   *
+   * ALWAYS 202, WHATEVER HAPPENS. The response is identical whether the address
+   * has an application in progress, has never been seen, or is malformed. An
+   * endpoint that answers differently is an oracle: it would let the same
+   * attacker enumerate which addresses have applied to which property, which is
+   * most of what the leak was worth in the first place.
+   */
+  app.post(
+    "/public/apply/:slug/code",
+    {
+      config: { rateLimit: publicRateLimit },
+      schema: {
+        params: z.object({ slug: z.string().max(80) }),
+        body: z.object({
+          email: z.string().email().max(200),
+          channel: z.enum(["email", "whatsapp"]).default("email"),
+          /** Required for WhatsApp; ignored for email. */
+          phone: z.string().max(40).optional(),
+        }),
+        response: {
+          202: z.object({
+            sent: z.literal(true),
+            channel: z.enum(["email", "whatsapp"]),
+            expiresInMinutes: z.number(),
+          }),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { slug } = request.params;
+      const email = request.body.email.trim().toLowerCase();
+      const channel = request.body.channel;
+
+      // Everything that could differ between a known and an unknown address is
+      // done inside this block, and none of it changes the reply.
+      const issued = await withElevated(
+        contextFrom(request),
+        async (client) => {
+          const { rows } = await client.query<{
+            id: string;
+            organisation_id: string;
+            applications_open: boolean;
+            organisation_name: string;
+          }>(
+            `select p.id, p.organisation_id, p.applications_open, o.name as organisation_name
+               from public.properties p
+               join public.organisations o on o.id = p.organisation_id
+              where p.application_slug = $1 and p.archived_at is null`,
+            [slug],
+          );
+
+          const property = rows[0];
+          if (!property || !property.applications_open) return null;
+
+          const code = generateCode();
+
+          // Replaces any live code for this person and property. Re-requesting
+          // must not leave two valid codes standing, and must not reset the
+          // attempt ceiling by accumulating fresh rows beside the exhausted one.
+          await client.query(
+            `
+            insert into public.application_contact_codes
+              (organisation_id, property_id, email, channel, code_hash, expires_at)
+            values ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval)
+            on conflict (property_id, email) do update
+              set code_hash   = excluded.code_hash,
+                  channel     = excluded.channel,
+                  expires_at  = excluded.expires_at,
+                  attempts    = 0,
+                  consumed_at = null,
+                  created_at  = now()
+            `,
+            [
+              property.organisation_id,
+              property.id,
+              email,
+              channel,
+              hashCode(code, property.id),
+              String(CODE_TTL_MINUTES),
+            ],
+          );
+
+          return { code, property };
+        },
+        ELEVATED_REASON,
+      );
+
+      if (issued) {
+        const { subject, body } = codeMessage(issued.code, issued.property.organisation_name);
+        const destination = channel === "whatsapp" ? (request.body.phone ?? "") : email;
+
+        if (destination) {
+          const result = await notificationProvider()
+            .send({
+              channel,
+              destination,
+              subject,
+              body,
+              reference: `apply-code-${issued.property.id}`,
+            })
+            .catch((error: unknown) => ({
+              delivered: false,
+              providerReference: null,
+              error: String(error),
+            }));
+
+          // The code itself is never logged. Whether it went out is, because a
+          // silent transport failure looks identical to a mistyped address from
+          // the applicant's side.
+          if (!result.delivered) {
+            request.log.warn(
+              { channel, propertyId: issued.property.id, error: result.error },
+              "application confirmation code could not be delivered",
+            );
+          }
+
+          // Development runs on the mock transport, which sends nothing. Without
+          // this the form is untestable locally, because the code exists only as
+          // a hash. Production never reaches here: env.ts refuses to boot with no
+          // email transport configured.
+          if (!env.isProduction && notificationProvider().name === "mock") {
+            request.log.info(
+              { email, code: issued.code },
+              "DEV ONLY — confirmation code, because the mock transport sends nothing",
+            );
+          }
+        }
+      }
+
+      reply.code(202);
+      return { sent: true as const, channel, expiresInMinutes: CODE_TTL_MINUTES };
+    },
+  );
+
   // ------------------------------------------------------------- start / resume
 
   /**
@@ -174,6 +328,11 @@ export async function publicRoutes(fastify: FastifyInstance): Promise<void> {
    * within the organisation, so someone who applied for a different unit last
    * month is the same person — not a second profile that has to be reconciled
    * when they are eventually approved.
+   *
+   * GATED ON THE CONFIRMATION CODE. Nothing below runs — no party is created,
+   * no application is created, and above all no existing application's answers
+   * or resume token are returned — until the caller proves they control the
+   * address by presenting the code sent to it.
    *
    * Returns a resume token. That token is the applicant's only credential, and
    * it is generated server-side.
@@ -188,6 +347,8 @@ export async function publicRoutes(fastify: FastifyInstance): Promise<void> {
           name: z.string().min(1).max(200),
           email: z.string().email().max(200),
           phone: z.string().max(40).optional(),
+          /** The code sent to `email` by POST /public/apply/:slug/code. */
+          code: z.string().min(1).max(16),
         }),
         response: {
           201: z.object({
@@ -230,6 +391,53 @@ export async function publicRoutes(fastify: FastifyInstance): Promise<void> {
           // The organisation comes from the SLUG, never from the body.
           const organisationId = property.organisation_id;
 
+          /**
+           * THE GATE. Everything after this line is reachable only by someone
+           * who received the code at the address they are claiming.
+           *
+           * The attempt is counted BEFORE the comparison, and in the same
+           * statement that reads the row. Counting afterwards — or in a second
+           * round trip — lets a caller fire five hundred parallel guesses that
+           * all read `attempts = 0` before any of them writes, which is a
+           * ceiling in name only.
+           */
+          const email = body.email.trim().toLowerCase();
+
+          const codeRows = await client.query<{ code_hash: string; exhausted: boolean }>(
+            `
+            update public.application_contact_codes
+               set attempts = attempts + 1
+             where property_id = $1
+               and email = $2
+               and consumed_at is null
+               and expires_at > now()
+               and attempts < $3
+            returning code_hash, attempts >= $3 as exhausted
+            `,
+            [property.id, email, MAX_ATTEMPTS],
+          );
+
+          const issued = codeRows.rows[0];
+
+          // No live code, or the ceiling is spent. Deliberately the SAME error
+          // either way: distinguishing them tells a guesser whether to keep
+          // going or to request a fresh code, which is the one hint worth
+          // withholding.
+          if (!issued || !codeMatches(body.code, issued.code_hash, property.id)) {
+            throw forbidden(
+              "That confirmation code is not right, or it has expired. Request a new one.",
+            );
+          }
+
+          // Single use. A code that stays valid after it has worked is a
+          // standing credential sitting in a mailbox.
+          await client.query(
+            `update public.application_contact_codes
+                set consumed_at = now()
+              where property_id = $1 and email = $2`,
+            [property.id, email],
+          );
+
           const partyRows = await client.query<{ id: string }>(
             `
             insert into public.parties
@@ -243,7 +451,7 @@ export async function publicRoutes(fastify: FastifyInstance): Promise<void> {
                   phone = coalesce(excluded.phone, public.parties.phone)
             returning id
             `,
-            [organisationId, body.name, body.email, body.phone ?? null],
+            [organisationId, body.name, email, body.phone ?? null],
           );
           const partyId = partyRows.rows[0]?.id;
           if (!partyId) throw unprocessable("Could not start that application.");

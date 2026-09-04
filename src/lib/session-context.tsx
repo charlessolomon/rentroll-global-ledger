@@ -14,21 +14,15 @@ import type { Session } from "@/lib/permissions";
 import type { Membership, Permission, RoleKey } from "@/types";
 
 /**
- * WHAT CHANGED, AND WHY IT MATTERS
+ * Supabase Auth holds the session; membership, permissions and scope come from
+ * the server on every load, so none of them is forgeable by the user they
+ * describe. The client is still not trusted — the API re-checks every
+ * permission and RLS re-checks every row — these values only decide what to
+ * render.
  *
- * This used to read a userId out of localStorage and look the person up in
- * seed data. Anyone could edit that key and become an administrator of any
- * organisation. It was correct for a frontend-only prototype and is not
- * something that can survive contact with real data.
- *
- * Now: Supabase Auth holds the session, and membership, permissions and scope
- * come from the server on every load. The client still cannot be trusted — the
- * API re-checks every permission and RLS re-checks every row — but the values
- * here are at least no longer forgeable by the user they describe.
- *
- * The organisation SELECTION stays local, because it is a view preference. It
- * is validated against the memberships the server returned, so a tampered
- * value selects nothing rather than granting anything.
+ * The organisation SELECTION is kept locally, because it is a view preference
+ * rather than a grant. It is validated against the memberships the server
+ * returned, so a tampered value selects nothing rather than granting anything.
  */
 
 const ORG_STORAGE_KEY = "rentroll.organisationId";

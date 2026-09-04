@@ -50,7 +50,6 @@ const collectBody = z.object({
   currency: z.enum(["NGN", "USD"]),
 });
 
-
 /**
  * Closes off an intent whose collection never started.
  *
@@ -398,12 +397,7 @@ export async function paymentRoutes(fastify: FastifyInstance): Promise<void> {
          * as unprocessable, with the provider's own words, because those are
          * what make it fixable.
          */
-        await failIntent(
-          request,
-          organisationId,
-          prepared.reference,
-          (error as Error).message,
-        );
+        await failIntent(request, organisationId, prepared.reference, (error as Error).message);
 
         throw unprocessable(
           `${gatewayKey} would not start this payment. ${(error as Error).message} ` +
@@ -414,10 +408,10 @@ export async function paymentRoutes(fastify: FastifyInstance): Promise<void> {
       await withElevated(
         contextFrom(request, organisationId),
         (client) =>
-          client.query(`update public.payment_intents set provider_reference = $2 where reference = $1`, [
-            prepared.reference,
-            started.providerReference,
-          ]),
+          client.query(
+            `update public.payment_intents set provider_reference = $2 where reference = $1`,
+            [prepared.reference, started.providerReference],
+          ),
         "Recording the provider's own id against an intent the caller has already been authorised for.",
       );
 

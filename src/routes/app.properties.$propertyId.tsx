@@ -33,6 +33,7 @@ import { RecordThreads } from "@/components/messages/RecordThreads";
 import { PropertyDialog, type PropertyDraft } from "@/components/portfolio/PropertyDialog";
 import { UnitDialog, type UnitDraft } from "@/components/portfolio/UnitDialog";
 import { OwnersPanel } from "@/components/portfolio/OwnersPanel";
+import { ApplicationLink } from "@/components/portfolio/ApplicationLink";
 import { ScreeningCriteriaPanel } from "@/components/compliance/ScreeningCriteriaPanel";
 import type { PropertyType, UnitStatus } from "@/lib/queries";
 import type { RentCycle } from "@/types";
@@ -447,10 +448,15 @@ function PropertyDetail() {
                           )}
                         </dd>
                       </div>
-                      <div>
-                        <dt className="text-xs text-muted-foreground">Public application link</dt>
-                        <dd className="truncate font-mono text-xs">
-                          /apply/{property.applicationSlug}
+                      <div className="col-span-2">
+                        <dt className="mb-1.5 text-xs text-muted-foreground">
+                          Public application link
+                        </dt>
+                        <dd>
+                          <ApplicationLink
+                            slug={property.applicationSlug}
+                            open={property.applicationsOpen !== false}
+                          />
                         </dd>
                       </div>
                     </dl>
