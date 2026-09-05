@@ -212,6 +212,40 @@ The static build gives up server-rendered link previews: a crawler fetching
 shows a generic card rather than the unit. Nothing else changes — the app calls
 no TanStack server functions, so every byte of data already came from the API.
 
+## Deploying the API
+
+Use the Blueprint (Render -> New -> Blueprint), not a hand-made web service.
+`render.yaml` declares **two** services and both are needed: the API and the
+hourly `rentroll-notifications` cron. Created by hand you get the API only, and
+the reminder ladder then schedules rows forever and never sends one — silently.
+
+If you do create it by hand, the settings that matter are:
+
+| Field | Value |
+|---|---|
+| Root Directory | `server` |
+| Build Command | `npm ci --include=dev && npm run build` |
+| Start Command | `npm start` |
+| Health Check Path | `/health/live` |
+| Region | Frankfurt (the database is in eu-west-2) |
+
+**`--include=dev` is required, not defensive.** `NODE_ENV=production` is set on
+the service and npm reads it, so a bare `npm ci` omits devDependencies — where
+`typescript` and `@types/node` live. The build compiles TypeScript and needs
+both.
+
+The resulting failure does not name its cause. Without `@types/node`, tsc
+reports `Cannot find name 'TextEncoder'` and `Cannot find module 'fastify' or
+its corresponding type declarations` — for a dependency that *is* installed,
+because it is fastify's declarations that cannot compile without Node's. It
+reads as a broken dependency tree rather than a missing build flag.
+
+**Never use `npm run dev` as the start command.** It is
+`tsx watch --env-file=.env src/index.ts`: `.env` is gitignored so no such file
+exists on Render, and Node exits with ENOENT when `--env-file` points at a
+missing file — the service dies before it listens. `npm start` runs the
+compiled `dist/index.js`.
+
 ## Checking a production configuration before deploying
 
 ```bash

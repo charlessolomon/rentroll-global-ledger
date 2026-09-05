@@ -165,7 +165,19 @@ services:
     region: frankfurt
     plan: starter
     rootDir: server
-    buildCommand: npm ci && npm run build
+    # --include=dev is REQUIRED, not defensive.
+    #
+    # NODE_ENV=production is set below and npm reads it, so a bare `npm ci`
+    # omits devDependencies — which is where typescript and @types/node live.
+    # The build compiles TypeScript and needs both.
+    #
+    # The failure does not name its cause. Without @types/node, tsc reports
+    # "Cannot find name 'TextEncoder'" and "Cannot find module 'fastify' or
+    # its corresponding type declarations" — for a dependency that IS
+    # installed, because it is fastify's declarations that cannot compile
+    # without Node's. It reads as a broken dependency tree rather than a
+    # missing build flag, and sends you looking in the wrong place.
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
 
     # /health/live touches nothing. Pointing Render at /health/ready instead
@@ -234,7 +246,19 @@ services:
     plan: starter
     rootDir: server
     schedule: "0 * * * *"
-    buildCommand: npm ci && npm run build
+    # --include=dev is REQUIRED, not defensive.
+    #
+    # NODE_ENV=production is set below and npm reads it, so a bare `npm ci`
+    # omits devDependencies — which is where typescript and @types/node live.
+    # The build compiles TypeScript and needs both.
+    #
+    # The failure does not name its cause. Without @types/node, tsc reports
+    # "Cannot find name 'TextEncoder'" and "Cannot find module 'fastify' or
+    # its corresponding type declarations" — for a dependency that IS
+    # installed, because it is fastify's declarations that cannot compile
+    # without Node's. It reads as a broken dependency tree rather than a
+    # missing build flag, and sends you looking in the wrong place.
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: node dist/jobs/run.js
 
     envVars:
