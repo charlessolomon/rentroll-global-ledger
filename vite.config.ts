@@ -24,6 +24,33 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 const STATIC =
   process.env["BUILD_TARGET"] === "static" || process.env["npm_lifecycle_event"] === "build:static";
 
+/**
+ * A STATIC BUILD MUST BE TOLD WHERE THE API IS, EXPLICITLY.
+ *
+ * `VITE_API_URL` is compiled into the bundle, not read at runtime, and
+ * api-client.ts falls back to http://localhost:3001 when it is absent. The
+ * repository's own .env sets that same localhost value for development, so a
+ * `npm run build:static` with nothing passed produces a perfectly valid bundle
+ * that asks every visitor's own machine for the API.
+ *
+ * Nothing about that failure is visible until it is uploaded and someone tries
+ * to sign in, and the browser reports a connection error rather than a
+ * misconfiguration. Refusing to build is the only feedback that arrives in
+ * time.
+ */
+if (STATIC) {
+  const apiUrl = process.env["VITE_API_URL"];
+  if (!apiUrl || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(apiUrl)) {
+    throw new Error(
+      `build:static requires VITE_API_URL to be set to the deployed API's origin.\n` +
+        (apiUrl
+          ? `  It is currently "${apiUrl}", which points at the machine running the browser.\n`
+          : `  It is not set, so the bundle would fall back to http://localhost:3001.\n`) +
+        `\n  VITE_API_URL=https://your-api.onrender.com npm run build:static\n`,
+    );
+  }
+}
+
 export default defineConfig({
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
