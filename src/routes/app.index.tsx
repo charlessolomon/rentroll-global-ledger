@@ -56,9 +56,15 @@ function Dashboard() {
   const occupancyRate =
     counts && counts.units > 0 ? Math.round((counts.occupied / counts.units) * 100) : 0;
 
-  const jurisdictionsInScope = new Set(
-    (reference?.jurisdictions ?? []).map((j) => j["code"] as string),
-  );
+  // The ORGANISATION's enabled jurisdictions, not the platform's catalogue.
+  //
+  // This was built from `reference.jurisdictions` and then used to filter that
+  // same list, which made the filter a tautology: every organisation saw all
+  // five, so a Lagos-only agency was shown Texas, Florida and California rules
+  // it has never opted into — the exact thing enabling jurisdictions per
+  // organisation exists to prevent. The session already carries the right
+  // list; it is what the sidebar renders.
+  const jurisdictionsInScope = new Set(organisation?.jurisdictions ?? []);
 
   return (
     <AppShell

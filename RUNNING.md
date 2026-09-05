@@ -174,6 +174,58 @@ Once it passes:
 supabase db push --db-url "<DATABASE_URL from server/.env>"
 ```
 
+## Building the frontend
+
+Two targets. The default is unchanged and is what Lovable builds.
+
+```bash
+npm run build          # server-rendered, packaged by nitro -> .output/
+npm run build:static   # single-page app, plain files        -> dist/client/
+```
+
+`build:static` is for Apache or any other host that runs no Node process. It
+turns on TanStack Start's SPA mode and turns **nitro off**, and both halves are
+required. With nitro left on, the prerenderer imports `dist/server/server.js`
+while nitro writes `.output/server/index.mjs`; prerendering then fails and **the
+build still exits 0** having emitted every asset and no `index.html` at all —
+so the mistake shows up as a site where every URL 404s, not as a failed build.
+`nitro: { preset: "static" }` is not the fix either; it builds an SSR
+environment whose entry is the prerendered HTML and dies with "input should not
+be an html file when building for SSR".
+
+**`VITE_API_URL` is compiled in, not read at runtime.** Build with the API's
+real address or the deployed app calls localhost:
+
+```bash
+VITE_API_URL=https://<your-render-service>.onrender.com npm run build:static
+```
+
+Upload the **contents** of `dist/client/` to the document root. `.htaccess` is
+kept in `public/`, so every build copies it out and it cannot be forgotten; it
+rewrites unknown paths to `index.html` (without it, every route 404s on
+refresh), caches hashed assets for a year while forcing `index.html` to
+revalidate, and redirects to HTTPS via `X-Forwarded-Proto` — testing `HTTPS`
+instead loops forever behind a proxy that terminates TLS upstream.
+
+The static build gives up server-rendered link previews: a crawler fetching
+`/apply/<property>` gets the shell, so an application link pasted into WhatsApp
+shows a generic card rather than the unit. Nothing else changes — the app calls
+no TanStack server functions, so every byte of data already came from the API.
+
+## Checking a production configuration before deploying
+
+```bash
+cd server && node --env-file=.env scripts/check-production-env.mjs \
+  --origin https://rostoncapital.com
+```
+
+Runs the real schema from `env.ts` with `NODE_ENV` forced to `production` and
+reports exactly what the service would decide, without connecting to anything
+and without printing any secret's value. Several rules apply only in production
+— an email transport becomes mandatory, a wildcard CORS origin and a symmetric
+JWT secret are rejected outright — so a `.env` that works locally can still fail
+at boot on Render, where the feedback loop is a failed deploy.
+
 ## Before deploying
 
 - `DATABASE_SSL_CA` must be set (Dashboard → Project Settings → Database → SSL

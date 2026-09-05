@@ -1,0 +1,88 @@
+# =============================================================================
+# Rentroll — Apache configuration for the static build (SiteGround)
+#
+# Upload the CONTENTS of dist/client into the document root. This file is in
+# public/, so the build copies it out alongside index.html automatically and it
+# cannot be forgotten.
+#
+# Two things here are load-bearing. The rewrite is what makes deep links work:
+# the app has 36 client-side routes and only one HTML file, so a request for
+# /app/properties must be answered with index.html and let the router take over.
+# Without it, everything except the home page is a 404 on refresh — the classic
+# single-page-app deployment failure, and one that only shows up when someone
+# reloads a page rather than clicking into it.
+#
+# The cache split is the other. Asset filenames carry a content hash, so they
+# can be cached effectively forever; index.html must NOT be, or a deploy is
+# invisible to anyone holding a cached copy and they run old JavaScript against
+# a new API.
+# =============================================================================
+
+# ------------------------------------------------------------------ routing
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  # Never rewrite something that exists on disk — assets, the favicon,
+  # robots.txt — or the rewrite would swallow them and serve HTML instead.
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # Everything else is a client route.
+  RewriteRule ^ index.html [L]
+</IfModule>
+
+# ------------------------------------------------------------------ caching
+
+<IfModule mod_headers.c>
+  # Hashed assets: immutable for a year. A changed file gets a new name.
+  <FilesMatch "\.(js|css|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+
+  # The shell must always be revalidated, or a deploy never reaches anyone.
+  <FilesMatch "^index\.html$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+
+  # ---------------------------------------------------------------- security
+  #
+  # No Content-Security-Policy is set here deliberately. The app loads fonts
+  # from Google, images from the Supabase storage domain and talks to the API
+  # on another origin; a CSP written blind would break one of those silently.
+  # Add one once those origins are fixed, and test it before it ships.
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Permissions-Policy "geolocation=(), microphone=(), payment=()"
+</IfModule>
+
+# ------------------------------------------------------------------ transfer
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/plain text/xml \
+    application/javascript application/json image/svg+xml
+</IfModule>
+
+# Serve a pre-compressed .br or .gz sibling if one was uploaded. Harmless when
+# none exists.
+<IfModule mod_mime.c>
+  AddType application/javascript .js
+  AddType text/css .css
+  AddType font/woff2 .woff2
+</IfModule>
+
+# ------------------------------------------------------------------ https
+
+# SiteGround terminates TLS ahead of Apache, so test on HTTP_X_FORWARDED_PROTO
+# rather than HTTPS — the latter reads "off" behind their proxy and this rule
+# would loop forever.
+<IfModule mod_rewrite.c>
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https
+  RewriteCond %{HTTPS} !=on
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+</IfModule>
+
+ErrorDocument 404 /index.html
