@@ -1,6 +1,15 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowRight, Building2, Globe2, Loader2, MailCheck, ShieldCheck } from "lucide-react";
+import {
+  ArrowRight,
+  Building2,
+  Eye,
+  EyeOff,
+  Globe2,
+  Loader2,
+  MailCheck,
+  ShieldCheck,
+} from "lucide-react";
 import { RentrollWordmark } from "@/components/brand/Brand";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +52,7 @@ function SignIn() {
   const [busy, setBusy] = useState<"password" | "link" | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [linkSent, setLinkSent] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     if (ready && session) void navigate({ to: "/app" });
@@ -134,15 +144,40 @@ function SignIn() {
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="password">Password</Label>
-                  <Input
-                    id="password"
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    placeholder="••••••••"
-                    autoComplete="current-password"
-                  />
+                  {/* The reveal control sits INSIDE the field's box, so the
+                      input keeps its full width and the layout does not shift
+                      when it toggles. pr-11 reserves the space it occupies. */}
+                  <div className="relative">
+                    <Input
+                      id="password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="••••••••"
+                      autoComplete="current-password"
+                      className="pr-11"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((shown) => !shown)}
+                      // type="button" is load-bearing: a bare <button> inside a
+                      // form defaults to submit, so tapping the eye would try
+                      // to sign in with whatever had been typed so far.
+                      // w-11 alongside the input's h-9 gives a 44px-wide target,
+                      // which is the size that matters on a phone — where
+                      // mistyping a long password is most likely in the first
+                      // place.
+                      className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      // The label names what the control DOES, not what the
+                      // field currently is, so a screen reader announces the
+                      // action on offer rather than the present state.
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-pressed={showPassword}
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 {message ? (
