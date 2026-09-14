@@ -146,6 +146,50 @@ describe("layout", () => {
     expect(result.overdueCount).toBe(1);
   });
 
+  /**
+   * The bug this guards: `paidFraction` was only drawn for status
+   * `part_paid`, but charge_balances ranks `overdue` above `part_paid`, so a
+   * charge that was both late and mostly settled rendered as 100% unpaid.
+   * On an annual Lagos tenancy — one lump charge for the whole term — that
+   * meant a tenant two thirds paid up showed a bar with nothing filled in.
+   */
+  it("reports a paid fraction for an overdue charge that is partly paid", () => {
+    const result = layout(start, end, [
+      segment({
+        id: "annual",
+        status: "overdue",
+        periodStart: "2026-01-01",
+        periodEnd: "2027-01-01",
+        amount: { amount: "9000000", currency: NGN },
+        outstanding: { amount: "3000000", currency: NGN },
+        daysLate: 217,
+      }),
+    ]);
+
+    expect(result.segments[0]!.paidFraction).toBeCloseTo(2 / 3, 5);
+    expect(result.partPaidCount).toBe(1);
+    expect(result.overdueCount).toBe(1);
+  });
+
+  it("reports no paid fraction when nothing has been received", () => {
+    const result = layout(start, end, [
+      segment({
+        status: "overdue",
+        amount: { amount: "1000000", currency: NGN },
+        outstanding: { amount: "1000000", currency: NGN },
+      }),
+    ]);
+
+    expect(result.segments[0]!.paidFraction).toBe(0);
+    expect(result.partPaidCount).toBe(0);
+  });
+
+  it("does not count a fully settled charge as partly paid", () => {
+    const result = layout(start, end, [segment({ status: "paid" })]);
+    expect(result.partPaidCount).toBe(0);
+    expect(result.paidCount).toBe(1);
+  });
+
   it("reports days remaining from the given date", () => {
     const result = layout(start, end, [], new Date("2026-12-02T00:00:00Z"));
     expect(result.daysRemaining).toBe(30);

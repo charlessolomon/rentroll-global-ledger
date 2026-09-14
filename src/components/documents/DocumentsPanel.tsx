@@ -48,6 +48,7 @@ import {
 import { uploadFiles, UploadError } from "@/lib/uploads";
 import { useSession } from "@/lib/session-context";
 import { formatDate } from "@/lib/portfolio";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * DOCUMENTS ON A RECORD.
@@ -317,7 +318,7 @@ function DraftDialog({
                     setValues({});
                     toast.success("Drafted. Read it through before sending.");
                   },
-                  onError: (error) => toast.error(error.message),
+                  onError: (error) => toast.error(describeApiError(error)),
                 },
               )
             }
@@ -508,7 +509,7 @@ function DocumentDialog({
                               { documentId, signatureId: signature.id },
                               {
                                 onSuccess: () => toast.success("Reminder queued."),
-                                onError: (error) => toast.error(error.message),
+                                onError: (error) => toast.error(describeApiError(error)),
                               },
                             )
                           }
@@ -561,7 +562,7 @@ function DocumentDialog({
                             toast.success(
                               `Sent to ${result.requested} signator${result.requested === 1 ? "y" : "ies"}.`,
                             ),
-                          onError: (error) => toast.error(error.message),
+                          onError: (error) => toast.error(describeApiError(error)),
                         },
                       )
                     }
@@ -604,7 +605,7 @@ function DocumentDialog({
                                 {
                                   onSuccess: () =>
                                     toast.success("Executed copy on file. Document marked signed."),
-                                  onError: (error) => toast.error(error.message),
+                                  onError: (error) => toast.error(describeApiError(error)),
                                 },
                               );
                             })

@@ -157,7 +157,22 @@ export interface ChargeRow {
 export interface DashboardPayload {
   owed: Array<{ currency: "NGN" | "USD"; amount: string }>;
   overdue: Array<{ currency: "NGN" | "USD"; amount: string }>;
-  collectedThisMonth: Array<{ currency: "NGN" | "USD"; amount: string }>;
+  /**
+   * CASH RECEIVED this month, with the split that reconciles it to Accounting.
+   *
+   * `amount` is every non-voided payment banked this month at face value.
+   * `appliedAmount` is the portion allocated against charges — the same figure
+   * the income statement calls "Received". `unappliedAmount` is the difference,
+   * sitting as credit on a tenancy. The three always satisfy
+   * `amount = appliedAmount + unappliedAmount`, which is what lets one screen
+   * explain the other instead of appearing to contradict it.
+   */
+  collectedThisMonth: Array<{
+    currency: "NGN" | "USD";
+    amount: string;
+    appliedAmount: string;
+    unappliedAmount: string;
+  }>;
   expiringTenancies: Array<{
     id: string;
     startDate: string;
@@ -981,6 +996,7 @@ export const opsKeys = {
   workOrder: (orgId: string, id: string) => ["org", orgId, "work-order", id] as const,
   vendors: (orgId: string) => ["org", orgId, "vendors"] as const,
   audit: (orgId: string) => ["org", orgId, "audit"] as const,
+  fieldProperties: (orgId: string) => ["org", orgId, "field-properties"] as const,
 };
 
 export function useApplications(status?: string) {
@@ -1038,6 +1054,30 @@ export function useWorkOrders(status?: string) {
   return useOrgQuery<{ workOrders: Array<Record<string, unknown>> }>(
     opsKeys.workOrders(session?.organisationId ?? "", status),
     (orgId) => `/v1/organisations/${orgId}/work-orders${status ? `?status=${status}` : ""}`,
+  );
+}
+
+export interface FieldProperty {
+  id: string;
+  name: string;
+  jurisdictionCode: string;
+  unitCount: number;
+}
+
+/**
+ * The buildings in the caller's property scope, for the field screen.
+ *
+ * NOT `useProperties`. That one is gated on `property.view`, which the field
+ * role does not hold, so it answered a caretaker with a 404 the page then
+ * ignored — leaving the "buildings in your care" stat to show whatever the
+ * previous account had cached. This endpoint is gated on `workorder.view`
+ * instead, and returns no money of any kind.
+ */
+export function useFieldProperties() {
+  const { session } = useSession();
+  return useOrgQuery<{ properties: FieldProperty[] }>(
+    opsKeys.fieldProperties(session?.organisationId ?? ""),
+    (orgId) => `/v1/organisations/${orgId}/field/properties`,
   );
 }
 
@@ -3216,10 +3256,12 @@ export function useCommitImport() {
         people: number;
         tenancies: number;
         agreements: number;
+        charges: number;
+        chargesSettledOnMigration: number;
       };
     },
     ApiError,
-    { rows: ImportRowInput[]; jurisdictionCode?: string }
+    { rows: ImportRowInput[]; jurisdictionCode?: string; elapsedRentOutstanding?: boolean }
   >({
     mutationFn: (body) =>
       apiFetch(`/v1/organisations/${orgId}/import/tenancies/commit`, { method: "POST", body }),

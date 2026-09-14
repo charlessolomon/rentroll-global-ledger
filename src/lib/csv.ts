@@ -173,12 +173,33 @@ export const IMPORT_COLUMNS = [
     label: "Currency",
     required: false,
     aliases: ["currency", "rentcurrency", "rent currency", "ccy"],
+    /**
+     * THE VALUES THIS COLUMN CAN BE SET TO FOR EVERY ROW AT ONCE.
+     *
+     * A spreadsheet exported from one agency's system usually holds one
+     * currency and one rent cycle throughout, so the column recording them was
+     * never written down — everybody involved already knew. The import then
+     * refused the file for a required field it had no way to be told, and the
+     * only route through was to pad the CSV with a column of sixty identical
+     * cells. Offering the constant directly is the honest version of that
+     * workaround.
+     */
+    fixedOptions: [
+      { value: "NGN", label: "NGN — Nigerian naira" },
+      { value: "USD", label: "USD — US dollar" },
+    ],
   },
   {
     key: "rentCycle",
     label: "Rent cycle",
     required: true,
     aliases: ["cycle", "rentcycle", "rent cycle", "frequency", "period"],
+    fixedOptions: [
+      { value: "monthly", label: "Monthly" },
+      { value: "quarterly", label: "Quarterly" },
+      { value: "biannual", label: "Every six months" },
+      { value: "annual", label: "Annually" },
+    ],
   },
   {
     key: "startDate",
@@ -196,6 +217,24 @@ export const IMPORT_COLUMNS = [
 
 export type ImportColumnKey = (typeof IMPORT_COLUMNS)[number]["key"];
 
+export type ColumnSource = { source: "column"; index: number } | { source: "fixed"; value: string };
+
+export type ImportMapping = Partial<Record<ImportColumnKey, ColumnSource>>;
+
+export function valueFor(source: ColumnSource | undefined, cells: readonly string[]): string {
+  if (!source) return "";
+  if (source.source === "fixed") return source.value.trim();
+  return (cells[source.index] ?? "").trim();
+}
+
+export function fixedOptionsFor(
+  key: ImportColumnKey,
+): ReadonlyArray<{ value: string; label: string }> {
+  const column = IMPORT_COLUMNS.find((entry) => entry.key === key);
+  if (!column || !("fixedOptions" in column)) return [];
+  return column.fixedOptions;
+}
+
 /**
  * Guesses which spreadsheet column is which.
  *
@@ -203,8 +242,8 @@ export type ImportColumnKey = (typeof IMPORT_COLUMNS)[number]["key"];
  * guess and lets each one be changed, because a column called "Amount" might be
  * the rent or might be the deposit and only the person with the file knows.
  */
-export function guessMapping(headers: string[]): Partial<Record<ImportColumnKey, number>> {
-  const mapping: Partial<Record<ImportColumnKey, number>> = {};
+export function guessMapping(headers: string[]): ImportMapping {
+  const mapping: ImportMapping = {};
   const taken = new Set<number>();
 
   for (const column of IMPORT_COLUMNS) {
@@ -217,7 +256,7 @@ export function guessMapping(headers: string[]): Partial<Record<ImportColumnKey,
     });
 
     if (index !== -1) {
-      mapping[column.key] = index;
+      mapping[column.key] = { source: "column", index };
       taken.add(index);
     }
   }

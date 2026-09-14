@@ -247,10 +247,15 @@ function IncomeStatementView({
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3">
+        {/* "Payments that actually arrived" described CASH, but this figure is
+            the ALLOCATED portion — a payment counts here for what it settled,
+            not its face value. The old wording was much of why this tile and the
+            dashboard's "Collected this month" read as a contradiction rather
+            than as two different, correct measures. */}
         <CurrencyStackTile
           label="Received"
           totals={data.income}
-          footnote="Payments that actually arrived"
+          footnote="Applied against charges in this period"
           tone="paid"
         />
         <CurrencyStackTile

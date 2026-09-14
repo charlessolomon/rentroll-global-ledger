@@ -24,6 +24,7 @@ import {
   type AdverseActionReason,
 } from "@/lib/queries";
 import { formatDate } from "@/lib/portfolio";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * ADVERSE ACTION — US JURISDICTIONS ONLY.
@@ -139,7 +140,7 @@ export function AdverseActionPanel({
           setOpen(false);
           setEvidence("");
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };

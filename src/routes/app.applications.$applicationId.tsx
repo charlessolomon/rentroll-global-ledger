@@ -36,7 +36,7 @@ import {
 import { AiDraft } from "@/components/ai/AiDraft";
 import { RecordThreads } from "@/components/messages/RecordThreads";
 import { AdverseActionPanel } from "@/components/compliance/AdverseActionPanel";
-import { formatDate } from "@/lib/portfolio";
+import { formatDate, formatDateTime } from "@/lib/portfolio";
 import { toMoney } from "@/lib/money";
 import { useCan } from "@/lib/session-context";
 import { APPLICATION_STATUS, FEE_STATUS } from "./app.applications.index";
@@ -182,7 +182,8 @@ function ApplicationDetail() {
                       </Pill>
                       {application.submittedOn ? (
                         <span className="text-xs text-muted-foreground">
-                          Submitted {formatDate(application.submittedOn, jurisdiction?.dateFormat)}
+                          Submitted{" "}
+                          {formatDateTime(application.submittedOn, jurisdiction?.dateFormat)}
                         </span>
                       ) : (
                         <span className="text-xs text-muted-foreground">

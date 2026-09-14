@@ -27,6 +27,7 @@ import {
 import { formatDecimal } from "@/lib/money";
 import { formatDate } from "@/lib/portfolio";
 import { useCan } from "@/lib/session-context";
+import { TENANCY_WIZARD_STORAGE_KEY } from "@/lib/account-storage";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/app/tenancies/new")({
@@ -43,7 +44,7 @@ export const Route = createFileRoute("/app/tenancies/new")({
 const STEPS = ["Unit", "Tenant", "Rent and term", "Fees", "Review"] as const;
 type Step = 0 | 1 | 2 | 3 | 4;
 
-const STORAGE_KEY = "rentroll.tenancy-wizard";
+const STORAGE_KEY = TENANCY_WIZARD_STORAGE_KEY;
 
 interface WizardState {
   step: Step;

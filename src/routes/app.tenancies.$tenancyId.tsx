@@ -17,6 +17,7 @@ import { useTenancy } from "@/lib/queries";
 import { DocumentsPanel } from "@/components/documents/DocumentsPanel";
 import { RecordThreads } from "@/components/messages/RecordThreads";
 import { NotificationLog } from "@/components/kit/NotificationLog";
+import { VoidPaymentDialog } from "@/components/money/VoidPaymentDialog";
 import { formatDate } from "@/lib/portfolio";
 import { CYCLE_LABEL, formatDecimal } from "@/lib/money";
 import type { RentCycle } from "@/types";
@@ -242,13 +243,15 @@ function TenancyDetailPage() {
                           amount: string;
                         }>;
                         const voided = payment["voided"] as boolean;
+                        const voidReason = payment["voidReason"] as string | null;
+                        const reference = payment["reference"] as string;
                         return (
                           <li key={payment["id"] as string} className="py-3">
                             <div className="flex items-start justify-between gap-3">
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
                                   <span className="font-mono text-xs text-muted-foreground">
-                                    {payment["reference"] as string}
+                                    {reference}
                                   </span>
                                   {/* A void is an EVENT, not a deletion. The row
                                       stays visible with its allocations intact. */}
@@ -262,16 +265,30 @@ function TenancyDetailPage() {
                                     : ""}
                                 </div>
                               </div>
-                              <div
-                                className={
-                                  voided
-                                    ? "tabular text-right text-sm text-muted-foreground line-through"
-                                    : "tabular text-right text-sm font-medium"
-                                }
-                              >
-                                {formatDecimal(amount.amount, amount.currency)}
+                              <div className="flex shrink-0 items-center gap-1">
+                                <div
+                                  className={
+                                    voided
+                                      ? "tabular text-right text-sm text-muted-foreground line-through"
+                                      : "tabular text-right text-sm font-medium"
+                                  }
+                                >
+                                  {formatDecimal(amount.amount, amount.currency)}
+                                </div>
+                                <VoidPaymentDialog
+                                  paymentId={payment["id"] as string}
+                                  reference={reference}
+                                  amount={amount}
+                                  voided={voided}
+                                />
                               </div>
                             </div>
+
+                            {voided && voidReason ? (
+                              <p className="mt-1 text-xs text-muted-foreground">
+                                Voided: {voidReason}
+                              </p>
+                            ) : null}
 
                             {allocations.length > 0 ? (
                               <ul className="mt-2 space-y-0.5 pl-3">

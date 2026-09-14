@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { Bell, Building, ChevronsUpDown, LogOut, Menu, Search } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -234,7 +235,22 @@ export function AppTopbar({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onSelect={() => {
-                  signOut();
+                  // Awaited, and its failure shown. Sign-out clears this
+                  // browser first and only then asks the server to revoke the
+                  // token, so the redirect is right either way — but a
+                  // revocation that failed (the API answered 503 more than
+                  // once during testing) is something the person signing out
+                  // on a shared machine needs told, not something to walk past
+                  // in silence.
+                  void signOut().catch((cause: unknown) => {
+                    toast.warning("Signed out on this device only", {
+                      description:
+                        cause instanceof Error
+                          ? cause.message
+                          : "We could not reach the server to end the session everywhere.",
+                      duration: 10_000,
+                    });
+                  });
                   void navigate({ to: "/" });
                 }}
               >

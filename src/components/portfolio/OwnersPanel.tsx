@@ -15,6 +15,7 @@ import { SectionHeading } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
 import { useCan } from "@/lib/session-context";
 import { useAddOwnership, useEndOwnership, useParties, type OwnerRow } from "@/lib/queries";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * OWNERSHIP, WITH SHARES.
@@ -61,7 +62,7 @@ export function OwnersPanel({ propertyId, owners }: { propertyId: string; owners
           setPartyId("");
           setShare("");
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };
@@ -106,7 +107,7 @@ export function OwnersPanel({ propertyId, owners }: { propertyId: string; owners
                         { ownershipId: owner.id, toDate: new Date().toISOString().slice(0, 10) },
                         {
                           onSuccess: () => toast.success("Ownership ended today."),
-                          onError: (error) => toast.error(error.message),
+                          onError: (error) => toast.error(describeApiError(error)),
                         },
                       )
                     }

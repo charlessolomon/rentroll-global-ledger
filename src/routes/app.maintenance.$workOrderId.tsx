@@ -43,7 +43,7 @@ import { CostPanel } from "@/components/operations/CostPanel";
 import { ExpenseDialog } from "@/components/accounting/ExpenseDialog";
 import { RecordThreads } from "@/components/messages/RecordThreads";
 import { NotificationLog } from "@/components/kit/NotificationLog";
-import { formatDate } from "@/lib/portfolio";
+import { formatDateTime } from "@/lib/portfolio";
 import { toMoney } from "@/lib/money";
 import { useCan } from "@/lib/session-context";
 import { WO_STATUS, WO_URGENCY } from "./app.maintenance.index";
@@ -147,7 +147,7 @@ function WorkOrderDetail() {
                     {workOrder.reference}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    Reported {formatDate(workOrder.reportedOn, jurisdiction?.dateFormat)}
+                    Reported {formatDateTime(workOrder.reportedOn, jurisdiction?.dateFormat)}
                     {workOrder.reportedByName ? ` by ${workOrder.reportedByName}` : ""}
                   </span>
                 </div>
@@ -243,7 +243,7 @@ function WorkOrderDetail() {
                             <p className="text-xs text-muted-foreground">{event.note}</p>
                           ) : null}
                           <p className="mt-0.5 text-xs text-muted-foreground">
-                            {formatDate(event.occurredAt, jurisdiction?.dateFormat)}
+                            {formatDateTime(event.occurredAt, jurisdiction?.dateFormat)}
                             {event.actorName ? ` · ${event.actorName}` : ""}
                             {event.photos.length > 0
                               ? ` · ${event.photos.length} photograph${event.photos.length === 1 ? "" : "s"}`

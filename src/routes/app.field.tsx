@@ -27,13 +27,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  useFieldProperties,
   useJurisdictions,
-  useProperties,
   useWorkOrders,
   useWorkOrderStatus,
   type WorkOrderStatus,
 } from "@/lib/queries";
-import { formatDate } from "@/lib/portfolio";
+import { formatDateTime } from "@/lib/portfolio";
 
 export const Route = createFileRoute("/app/field")({
   head: () => ({
@@ -99,7 +99,7 @@ function FieldPortal() {
   const [closing, setClosing] = useState<FieldJob | null>(null);
 
   const { data, isLoading, error, refetch } = useWorkOrders();
-  const { data: propertyData } = useProperties();
+  const { data: propertyData } = useFieldProperties();
   const { data: reference } = useJurisdictions();
 
   const orders = (data?.workOrders ?? []) as unknown as FieldJob[];
@@ -209,7 +209,7 @@ function FieldPortal() {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
-                        Reported {formatDate(order.reportedOn, jurisdiction?.dateFormat)}
+                        Reported {formatDateTime(order.reportedOn, jurisdiction?.dateFormat)}
                         {order.category ? ` · ${order.category}` : ""}
                       </div>
                       {order.vendorName ? (

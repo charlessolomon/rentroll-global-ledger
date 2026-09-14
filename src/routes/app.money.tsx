@@ -49,6 +49,7 @@ import {
 import { useCan } from "@/lib/session-context";
 import { formatDate } from "@/lib/portfolio";
 import { formatDecimal } from "@/lib/money";
+import { CollectedThisMonth } from "@/components/money/CollectedThisMonth";
 
 export const Route = createFileRoute("/app/money")({
   head: () => ({
@@ -117,14 +118,8 @@ function MoneyPage() {
               emptyLabel="Clear"
             />
           </StatTile>
-          <StatTile label="Collected this month" footnote="Recorded, not voided">
-            <CurrencyStack
-              totals={(dashboard?.collectedThisMonth ?? []).map((o) => ({
-                currency: o.currency,
-                amount: Number(o.amount),
-              }))}
-              emptyLabel="None yet"
-            />
+          <StatTile label="Collected this month" footnote="Cash received, not voided">
+            <CollectedThisMonth rows={dashboard?.collectedThisMonth ?? []} />
           </StatTile>
         </div>
       )}

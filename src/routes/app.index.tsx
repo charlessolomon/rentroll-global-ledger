@@ -11,6 +11,7 @@ import { RentTimeline } from "@/components/kit/RentTimeline";
 import { useCharges, useDashboard, useJurisdictions, type Money } from "@/lib/queries";
 import { useCan, useSession } from "@/lib/session-context";
 import { formatDate } from "@/lib/portfolio";
+import { CollectedThisMonth } from "@/components/money/CollectedThisMonth";
 
 export const Route = createFileRoute("/app/")({
   head: () => ({
@@ -97,11 +98,8 @@ function Dashboard() {
 
           {showMoney ? (
             <>
-              <StatTile label="Collected this month" footnote="Payments recorded, not voided">
-                <CurrencyStack
-                  totals={toTotals(data?.collectedThisMonth ?? [])}
-                  emptyLabel="None yet"
-                />
+              <StatTile label="Collected this month" footnote="Cash received, not voided">
+                <CollectedThisMonth rows={data?.collectedThisMonth ?? []} />
               </StatTile>
               <StatTile
                 label="Overdue"

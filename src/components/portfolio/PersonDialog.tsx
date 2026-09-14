@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useCreateParty, type PartyStage } from "@/lib/queries";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * ADDING A PERSON.
@@ -87,7 +88,7 @@ export function PersonDialog({
           setPhone("");
           setEmployer("");
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };

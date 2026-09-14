@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useExpenseCategories, useProperties, useRecordExpense, useVendors } from "@/lib/queries";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * RECORDING AN OUTGOING.
@@ -128,7 +129,7 @@ export function ExpenseDialog({
           setDescription("");
           setReference("");
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };

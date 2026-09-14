@@ -30,6 +30,7 @@ const USER = {
   finance: "c0000000-0000-4000-8000-000000000003",
   owner: "c0000000-0000-4000-8000-000000000005", // EXTERNAL, owns 2 properties
   tenant: "c0000000-0000-4000-8000-000000000006", // EXTERNAL, one tenancy
+  field: "c0000000-0000-4000-8000-000000000007", // INTERNAL, SCOPED to 2, no money
 };
 
 const connectionString = (process.env["DATABASE_URL"] ?? "").replace(/[?&]sslmode=[^&]*/g, "");
@@ -182,6 +183,82 @@ describe("layer 2 — external access comes from relationships", () => {
     await asUser(USER.tenant, ORG_ASHGROVE, async (query) => {
       const { rows } = await query("select distinct tenancy_id from public.charge_balances");
       expect(rows.length).toBeLessThanOrEqual(1);
+    });
+  });
+
+  /**
+   * WHY /tenancies REFUSES AN OWNER OUTRIGHT.
+   *
+   * An owner legitimately reaches the tenancy rows on property they own, and
+   * legitimately cannot reach the tenant's party row — a name, email, phone,
+   * employer and monthly income that belong to the agency's relationship with
+   * that tenant, not to the landlord.
+   *
+   * Both halves are correct. Put together in one query they are a trap: the
+   * staff tenancies list inner-joins parties, so every row the owner was
+   * entitled to see was silently deleted from the result and the page reported
+   * "0 in your scope. No tenancies yet" to a landlord with two let properties.
+   *
+   * This asserts the shape of that trap so it cannot come back as an
+   * accidental left join or a widened parties policy. The endpoint's answer is
+   * to refuse external users and send owners to their own portfolio screen; if
+   * this test ever fails, that decision needs revisiting rather than patching.
+   */
+  it("an owner reaches their tenancies but not the tenant behind them", async () => {
+    await asUser(USER.owner, ORG_ASHGROVE, async (query) => {
+      const tenancies = await query("select id, party_id from public.tenancies");
+      expect(tenancies.rows).toHaveLength(2);
+
+      const parties = await query("select id from public.parties");
+      expect(parties.rows).toHaveLength(1);
+
+      const joined = await query(
+        "select t.id from public.tenancies t join public.parties pa on pa.id = t.party_id",
+      );
+      expect(joined.rows).toHaveLength(0);
+    });
+  });
+});
+
+/**
+ * THE CARETAKER. Scoped like an agent, but holding no money permission at all.
+ *
+ * The field screen counts "buildings in your care" and needs a property list to
+ * do it. It used to read the general one, which is gated on `property.view` —
+ * a permission this role does not hold and must not be given, because that
+ * payload carries each property's annualised rent roll onto a screen whose
+ * entire premise is that it shows no money.
+ */
+describe("the field role — scope without money", () => {
+  it("reaches exactly the buildings assigned to them", async () => {
+    await asUser(USER.field, ORG_ASHGROVE, async (query) => {
+      const { rows } = await query(
+        "select name from public.properties where archived_at is null order by name",
+      );
+      expect(rows).toHaveLength(2);
+      expect(rows.every((r) => /Adeniyi|Lekki/.test(r.name as string))).toBe(true);
+    });
+  });
+
+  it("reaches no tenancy, payment or charge whatsoever", async () => {
+    await asUser(USER.field, ORG_ASHGROVE, async (query) => {
+      expect(await count(query, "public.tenancies")).toBe(0);
+      expect(await count(query, "public.payments")).toBe(0);
+      expect(await count(query, "public.charges")).toBe(0);
+    });
+  });
+
+  it("holds workorder.view but no money permission", async () => {
+    await asUser(USER.field, ORG_ASHGROVE, async (query) => {
+      const { rows } = await query(
+        `select app_private.has_permission($1,'workorder.view')  as can_see_jobs,
+                app_private.has_permission($1,'property.view')   as can_see_properties,
+                app_private.has_permission($1,'payment.view')    as can_see_money`,
+        [ORG_ASHGROVE],
+      );
+      expect(rows[0].can_see_jobs).toBe(true);
+      expect(rows[0].can_see_properties).toBe(false);
+      expect(rows[0].can_see_money).toBe(false);
     });
   });
 });

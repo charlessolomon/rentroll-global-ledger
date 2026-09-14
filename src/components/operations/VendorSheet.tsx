@@ -17,6 +17,7 @@ import { useCan } from "@/lib/session-context";
 import { useUpdateVendor, useVendor } from "@/lib/queries";
 import { formatDecimal } from "@/lib/money";
 import { formatDate } from "@/lib/portfolio";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * ONE VENDOR, WITH THEIR HISTORY.
@@ -187,7 +188,7 @@ export function VendorSheet({
                             {
                               onSuccess: () =>
                                 toast.success(`${vendor.name} will not be offered for new jobs.`),
-                              onError: (error) => toast.error(error.message),
+                              onError: (error) => toast.error(describeApiError(error)),
                             },
                           )
                         }
@@ -210,7 +211,7 @@ export function VendorSheet({
                           { vendorId: vendor.id, active: true },
                           {
                             onSuccess: () => toast.success(`${vendor.name} is available again.`),
-                            onError: (error) => toast.error(error.message),
+                            onError: (error) => toast.error(describeApiError(error)),
                           },
                         )
                       }

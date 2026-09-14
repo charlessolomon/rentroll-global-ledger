@@ -7,10 +7,13 @@ import { SectionHeading, StatTile } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -31,14 +34,17 @@ import {
 } from "@/lib/queries";
 import {
   IMPORT_COLUMNS,
+  fixedOptionsFor,
   guessMapping,
   parseCsv,
-  type ImportColumnKey,
+  valueFor,
+  type ImportMapping,
   type ParsedCsv,
 } from "@/lib/csv";
 import { uploadFile } from "@/lib/uploads";
 import { useSession } from "@/lib/session-context";
 import { cn } from "@/lib/utils";
+import { describeApiError } from "@/lib/form-errors";
 
 export const Route = createFileRoute("/app/import")({
   head: () => ({
@@ -73,7 +79,8 @@ export const Route = createFileRoute("/app/import")({
 function ImportPage() {
   const [parsed, setParsed] = useState<ParsedCsv | null>(null);
   const [fileName, setFileName] = useState("");
-  const [mapping, setMapping] = useState<Partial<Record<ImportColumnKey, number>>>({});
+  const [mapping, setMapping] = useState<ImportMapping>({});
+  const [elapsedRentOutstanding, setElapsedRentOutstanding] = useState(false);
   const [jurisdiction, setJurisdiction] = useState("");
   /** The agreement PDFs, keyed by filename so a row can find its own. */
   const [agreements, setAgreements] = useState<Map<string, File>>(new Map());
@@ -117,9 +124,9 @@ function ImportPage() {
       };
 
       for (const column of IMPORT_COLUMNS) {
-        const position = mapping[column.key];
-        if (position === undefined) continue;
-        const value = (cells[position] ?? "").trim();
+        // Either a cell from this row or a constant applied to every row —
+        // valueFor knows which, so nothing here has to.
+        const value = valueFor(mapping[column.key], cells);
         if (value !== "") row[column.key] = value;
       }
 
@@ -185,16 +192,21 @@ function ImportPage() {
     }
 
     commit.mutate(
-      { rows, ...(jurisdiction ? { jurisdictionCode: jurisdiction } : {}) },
+      {
+        rows,
+        ...(jurisdiction ? { jurisdictionCode: jurisdiction } : {}),
+        elapsedRentOutstanding,
+      },
       {
         onSuccess: (outcome) =>
           toast.success(
-            `Imported ${outcome.created.tenancies} tenancies` +
+            `Imported ${outcome.created.tenancies} tenancies and raised ` +
+              `${outcome.created.charges} rent charges` +
               (outcome.created.agreements > 0
-                ? ` and ${outcome.created.agreements} agreements.`
+                ? `, plus ${outcome.created.agreements} agreements.`
                 : "."),
           ),
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };
@@ -307,8 +319,8 @@ function ImportPage() {
                 const chosen = mapping[column.key];
                 // A sample from the first row, because a column called "Amount"
                 // is far easier to identify by what is in it than by its name.
-                const sample =
-                  chosen === undefined ? null : (parsed.rows[0]?.[chosen] ?? "").trim();
+                const fixed = fixedOptionsFor(column.key);
+                const sample = chosen === undefined ? null : valueFor(chosen, parsed.rows[0] ?? []);
 
                 return (
                   <div key={column.key} className="space-y-1.5">
@@ -321,12 +333,27 @@ function ImportPage() {
                       ) : null}
                     </Label>
                     <Select
-                      value={chosen === undefined ? "none" : String(chosen)}
+                      value={
+                        chosen === undefined
+                          ? "none"
+                          : chosen.source === "fixed"
+                            ? `fixed:${chosen.value}`
+                            : `column:${chosen.index}`
+                      }
                       onValueChange={(value) =>
                         setMapping((current) => {
                           const next = { ...current };
                           if (value === "none") delete next[column.key];
-                          else next[column.key] = Number(value);
+                          else if (value.startsWith("fixed:"))
+                            next[column.key] = {
+                              source: "fixed",
+                              value: value.slice("fixed:".length),
+                            };
+                          else
+                            next[column.key] = {
+                              source: "column",
+                              index: Number(value.slice("column:".length)),
+                            };
                           return next;
                         })
                       }
@@ -337,15 +364,29 @@ function ImportPage() {
                       <SelectContent>
                         <SelectItem value="none">Not in this file</SelectItem>
                         {parsed.headers.map((header, index) => (
-                          <SelectItem key={`${header}-${index}`} value={String(index)}>
+                          <SelectItem key={`${header}-${index}`} value={`column:${index}`}>
                             {header || `Column ${index + 1}`}
                           </SelectItem>
                         ))}
+                        {fixed.length > 0 ? (
+                          <>
+                            <SelectSeparator />
+                            <SelectLabel className="text-xs font-normal text-muted-foreground">
+                              Or use the same value for every row
+                            </SelectLabel>
+                            {fixed.map((option) => (
+                              <SelectItem key={option.value} value={`fixed:${option.value}`}>
+                                {option.label}
+                              </SelectItem>
+                            ))}
+                          </>
+                        ) : null}
                       </SelectContent>
                     </Select>
                     {sample ? (
                       <p className="truncate text-xs text-muted-foreground">
-                        First row: <span className="tabular">{sample}</span>
+                        {chosen?.source === "fixed" ? "Every row: " : "First row: "}
+                        <span className="tabular">{sample}</span>
                       </p>
                     ) : null}
                   </div>
@@ -388,7 +429,7 @@ function ImportPage() {
                     rows: buildRows(),
                     ...(jurisdiction ? { jurisdictionCode: jurisdiction } : {}),
                   },
-                  { onError: (error) => toast.error(error.message) },
+                  { onError: (error) => toast.error(describeApiError(error)) },
                 )
               }
             >
@@ -522,6 +563,33 @@ function ImportPage() {
 
             {/* 4 — confirm */}
             <div className="mt-5 border-t border-border pt-4">
+              {/* WHAT HAPPENS TO RENT FOR PERIODS THAT HAVE ALREADY FINISHED.
+
+                  Importing a tenancy that started two years ago means raising
+                  two years of rent periods, and the default answer to "is that
+                  money owed?" is no: the agency collected it through whatever
+                  they were using before. Raising it as live arrears would greet
+                  them with a debt figure no tenant recognises. The periods are
+                  still created — the ledger has to be complete and auditable —
+                  and each is closed with a written reason saying why. */}
+              <div className="mb-4 flex items-start justify-between gap-4 rounded-lg border border-border p-4">
+                <div>
+                  <Label htmlFor="import-elapsed-outstanding">
+                    Rent for periods that have already ended is still owed
+                  </Label>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {elapsedRentOutstanding
+                      ? "Every elapsed rent period will be imported as an open balance, and will appear in arrears immediately."
+                      : "Elapsed rent periods will be created and closed as settled before migration, so they are on the ledger but not counted as arrears. Turn this on only if these tenants genuinely still owe that rent."}
+                  </p>
+                </div>
+                <Switch
+                  id="import-elapsed-outstanding"
+                  checked={elapsedRentOutstanding}
+                  onCheckedChange={setElapsedRentOutstanding}
+                />
+              </div>
+
               {result.summary.blocked > 0 ? (
                 <p className="text-sm text-overdue">
                   {result.summary.blocked} row{result.summary.blocked === 1 ? "" : "s"} cannot be
@@ -549,7 +617,11 @@ function ImportPage() {
                   <CheckCircle2 className="h-4 w-4" aria-hidden />
                   Created {commit.data.created.properties} properties, {commit.data.created.units}{" "}
                   units, {commit.data.created.people} people and {commit.data.created.tenancies}{" "}
-                  tenancies.
+                  tenancies, and raised {commit.data.created.charges} rent charges
+                  {commit.data.created.chargesSettledOnMigration > 0
+                    ? ` — ${commit.data.created.chargesSettledOnMigration} of them closed as settled before migration`
+                    : ""}
+                  .
                 </p>
               ) : null}
             </div>

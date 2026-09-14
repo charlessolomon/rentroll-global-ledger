@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IMPORT_COLUMNS, guessMapping, parseCsv } from "./csv";
+import { IMPORT_COLUMNS, fixedOptionsFor, guessMapping, parseCsv, valueFor } from "./csv";
 
 /**
  * The parser is what stands between a spreadsheet and the ledger, and every
@@ -73,16 +73,18 @@ describe("parseCsv", () => {
 describe("guessMapping", () => {
   it("matches headers by alias, case and spacing insensitively", () => {
     const mapping = guessMapping(["Property Name", "UNIT", "Tenant Name", "Rent Amount"]);
-    expect(mapping.propertyName).toBe(0);
-    expect(mapping.unitLabel).toBe(1);
-    expect(mapping.tenantName).toBe(2);
-    expect(mapping.rentAmount).toBe(3);
+    expect(mapping.propertyName).toEqual({ source: "column", index: 0 });
+    expect(mapping.unitLabel).toEqual({ source: "column", index: 1 });
+    expect(mapping.tenantName).toEqual({ source: "column", index: 2 });
+    expect(mapping.rentAmount).toEqual({ source: "column", index: 3 });
   });
 
   it("never assigns one column to two fields", () => {
     // 'Name' aliases to tenantName; nothing else may also claim column 0.
     const mapping = guessMapping(["Name", "Unit"]);
-    const used = Object.values(mapping);
+    const used = Object.values(mapping).map((source) =>
+      source.source === "column" ? source.index : -1,
+    );
     expect(new Set(used).size).toBe(used.length);
   });
 
@@ -109,5 +111,39 @@ describe("guessMapping", () => {
     for (const column of required) {
       expect(mapping[column.key], `${column.label} should map`).toBeDefined();
     }
+  });
+
+  it("guesses nothing for a column the file does not have", () => {
+    const mapping = guessMapping(["Property", "Unit", "Tenant", "Rent", "Start", "End"]);
+    expect(mapping.rentCycle).toBeUndefined();
+  });
+});
+
+describe("valueFor", () => {
+  it("reads the mapped cell out of the row", () => {
+    expect(valueFor({ source: "column", index: 1 }, ["a", " b ", "c"])).toBe("b");
+  });
+
+  it("returns the same constant whatever the row holds", () => {
+    expect(valueFor({ source: "fixed", value: "monthly" }, ["a", "b"])).toBe("monthly");
+    expect(valueFor({ source: "fixed", value: "monthly" }, [])).toBe("monthly");
+  });
+
+  it("is empty for an unmapped column, and for a cell past the end of a short row", () => {
+    expect(valueFor(undefined, ["a"])).toBe("");
+    expect(valueFor({ source: "column", index: 9 }, ["a"])).toBe("");
+  });
+});
+
+describe("fixedOptionsFor", () => {
+  it("offers the cycles for rent cycle, which is required and often absent", () => {
+    const options = fixedOptionsFor("rentCycle").map((option) => option.value);
+    expect(options).toEqual(["monthly", "quarterly", "biannual", "annual"]);
+  });
+
+  it("offers no constant for a column where one value across every row is wrong", () => {
+    expect(fixedOptionsFor("tenantName")).toEqual([]);
+    expect(fixedOptionsFor("unitLabel")).toEqual([]);
+    expect(fixedOptionsFor("rentAmount")).toEqual([]);
   });
 });

@@ -15,6 +15,7 @@ import { MoneyText } from "@/components/kit/Money";
 import { useCan } from "@/lib/session-context";
 import { useRecordWorkOrderCost, type Money } from "@/lib/queries";
 import { toMoney } from "@/lib/money";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * WHAT THE JOB COST.
@@ -70,7 +71,7 @@ export function CostPanel({
           toast.success(trimmed === "" ? "Cost cleared." : "Cost recorded.");
           setEditing(false);
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };

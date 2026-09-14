@@ -23,6 +23,7 @@ import { Pill } from "@/components/kit/Pill";
 import { useCreateUnit, useUpdateUnit, type UnitStatus } from "@/lib/queries";
 import { CYCLE_LABEL } from "@/lib/money";
 import type { RentCycle } from "@/types";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * ADD OR EDIT A UNIT.
@@ -128,7 +129,7 @@ export function UnitDialog({
             toast.success("Unit updated.");
             onOpenChange(false);
           },
-          onError: (error) => toast.error(error.message),
+          onError: (error) => toast.error(describeApiError(error)),
         },
       );
       return;
@@ -141,7 +142,7 @@ export function UnitDialog({
           toast.success("Unit added.");
           onOpenChange(false);
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };

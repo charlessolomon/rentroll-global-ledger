@@ -20,6 +20,7 @@ import { Pill } from "@/components/kit/Pill";
 import { publicFetch, ApiError } from "@/lib/api-client";
 import { formatDecimal } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useSlowPending } from "@/hooks/use-slow-pending";
 
 export const Route = createFileRoute("/apply/$slug")({
   head: () => ({ meta: [{ title: "Apply | Rentroll" }] }),
@@ -370,6 +371,8 @@ function PublicApplication() {
                   {requestCode.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                   Send me a code <ArrowRight className="ml-1.5 h-4 w-4" />
                 </Button>
+
+                <SlowNotice pending={requestCode.isPending} />
               </>
             ) : (
               <>
@@ -757,6 +760,18 @@ function Field({ id, label, children }: { id: string; label: string; children: R
       <Label htmlFor={id}>{label}</Label>
       {children}
     </div>
+  );
+}
+
+function SlowNotice({ pending }: { pending: boolean }) {
+  const slow = useSlowPending(pending);
+  if (!slow) return null;
+
+  return (
+    <p role="status" className="text-center text-xs text-muted-foreground">
+      Still working — the first request after a quiet spell takes a few seconds to wake up. Please
+      do not close this page.
+    </p>
   );
 }
 

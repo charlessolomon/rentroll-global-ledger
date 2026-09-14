@@ -294,9 +294,43 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
            group by cb.currency`,
         );
 
+        /**
+         * MONEY IN, THIS MONTH — AND THE TWO DIFFERENT TRUE ANSWERS TO THAT.
+         *
+         * This card reports CASH RECEIVED: every non-voided payment banked this
+         * month, at face value. The Accounting income statement reports
+         * something else and is also right — INCOME RECOGNISED, meaning only
+         * the portion of those payments actually allocated against a charge.
+         *
+         * The two diverge by whatever is sitting as unapplied credit, and they
+         * diverged spectacularly in testing: a payment recorded far in excess of
+         * the tenant's outstanding charge put ~$100M on this card and $1,850 on
+         * the income statement, for the same month, on two screens of the same
+         * product. Neither figure was wrong; nothing on either screen explained
+         * the other.
+         *
+         * Collapsing them into one number would have meant breaking one of the
+         * two. A manager asking "what came in?" means the bank. An accountant
+         * asking "what did we earn?" means the charges. So both survive, and the
+         * split is returned alongside so the card can show its own working:
+         *
+         *     cash received  −  unapplied  =  the income statement's figure
+         *
+         * `applied` is deliberately computed from allocations against THESE
+         * payments — the same join the income statement uses — rather than
+         * approximated, so the identity above holds exactly rather than nearly.
+         */
         const collected = await client.query(
-          `select p.currency, sum(p.amount)::text as amount
+          `select p.currency,
+                  sum(p.amount)::text as amount,
+                  coalesce(sum(alloc.applied), 0)::text as applied_amount,
+                  (sum(p.amount) - coalesce(sum(alloc.applied), 0))::text as unapplied_amount
            from public.payments p
+           left join lateral (
+             select sum(a.amount) as applied
+             from public.allocations a
+             where a.payment_id = p.id
+           ) alloc on true
            where p.voided_at is null and p.received_on >= date_trunc('month', current_date)
            group by p.currency`,
         );
@@ -356,7 +390,12 @@ export async function moneyRoutes(fastify: FastifyInstance): Promise<void> {
         return {
           owed: owed.rows,
           overdue: overdue.rows,
-          collectedThisMonth: collected.rows,
+          collectedThisMonth: collected.rows.map((row) => ({
+            currency: row.currency,
+            amount: row.amount,
+            appliedAmount: row.applied_amount,
+            unappliedAmount: row.unapplied_amount,
+          })),
           expiringTenancies: expiring.rows.map((t) => ({
             id: t.id,
             startDate: t.start_date,

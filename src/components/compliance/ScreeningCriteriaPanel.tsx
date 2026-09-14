@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useCan } from "@/lib/session-context";
 import { usePublishScreeningCriteria, useScreeningCriteria } from "@/lib/queries";
 import { formatDate } from "@/lib/portfolio";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * WRITTEN SCREENING CRITERIA — US JURISDICTIONS ONLY.
@@ -74,7 +75,7 @@ export function ScreeningCriteriaPanel({
           setDrafting(false);
           setBody("");
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };

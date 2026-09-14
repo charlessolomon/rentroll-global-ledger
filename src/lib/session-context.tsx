@@ -4,14 +4,17 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { Session as SupabaseSession } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { api, ApiError, type SessionMembership, type SessionPayload } from "@/lib/api-client";
 import type { Session } from "@/lib/permissions";
 import type { Membership, Permission, RoleKey } from "@/types";
+import { ORG_STORAGE_KEY, clearAccountStorage } from "@/lib/account-storage";
 
 /**
  * Supabase Auth holds the session; membership, permissions and scope come from
@@ -24,8 +27,6 @@ import type { Membership, Permission, RoleKey } from "@/types";
  * rather than a grant. It is validated against the memberships the server
  * returned, so a tampered value selects nothing rather than granting anything.
  */
-
-const ORG_STORAGE_KEY = "rentroll.organisationId";
 
 interface SessionContextValue {
   session: Session | null;
@@ -115,12 +116,43 @@ function toMembership(membership: SessionMembership, userId: string): Membership
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [authSession, setAuthSession] = useState<SupabaseSession | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [payload, setPayload] = useState<SessionPayload | null>(null);
   const [payloadReady, setPayloadReady] = useState(false);
   const [organisationId, setOrganisationId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const cacheOwnerRef = useRef<string | null>(null);
+
+  /**
+   * THROW AWAY EVERY CACHED ROW THE PREVIOUS ACCOUNT FETCHED.
+   *
+   * Query keys are prefixed with the ORGANISATION id, which keeps two
+   * organisations apart but not two people inside one. A manager and a letting
+   * agent scoped to two of five properties share the key
+   * ["org", <id>, "dashboard"] exactly — different answers, same cache entry.
+   * With a 30-second staleTime, signing out and straight back in as the second
+   * person served the first person's totals from cache and did not even
+   * refetch: their property count, their arrears, their tenants' names, on
+   * screen for up to half a minute under the wrong name in the header.
+   *
+   * Nothing was wrong with the authorization — a reload always corrected
+   * itself, because the API and RLS never agreed to send those rows to the
+   * second account. The leak was entirely in this process's memory, which is
+   * exactly the kind a shared office machine turns into a disclosure: sign
+   * out, hand over the keyboard, and the next person reads the last person's
+   * portfolio.
+   *
+   * Cancelling first matters. A request already in flight under the previous
+   * token resolves after the clear and writes the old account's rows straight
+   * back into the empty cache, which is the same bug with extra steps.
+   */
+  const discardCachedData = useCallback(() => {
+    void queryClient.cancelQueries();
+    queryClient.clear();
+  }, [queryClient]);
 
   // ------------------------------------------------------------ auth
 
@@ -129,6 +161,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     void supabase.auth.getSession().then(({ data }) => {
       if (cancelled) return;
+      cacheOwnerRef.current = data.session?.user.id ?? null;
       setAuthSession(data.session);
       setAuthReady(true);
     });
@@ -136,6 +169,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // Fires on sign-in, sign-out, token refresh and cross-tab changes, so a
     // session ended in one tab does not linger in another.
     const { data: subscription } = supabase.auth.onAuthStateChange((_event, next) => {
+      const nextUserId = next?.user.id ?? null;
+
+      // Keyed on WHO, not on which event. A token refresh keeps the same id and
+      // must not throw away a working cache; every other transition — signed
+      // out, signed in as someone else, a different account in another tab, the
+      // 401 handler in api-client ending the session — changes it, and every
+      // one of those must start from an empty cache.
+      if (nextUserId !== cacheOwnerRef.current) {
+        const leavingAnAccount = cacheOwnerRef.current !== null;
+        cacheOwnerRef.current = nextUserId;
+        discardCachedData();
+        if (leavingAnAccount) clearAccountStorage();
+      }
+
       setAuthSession(next);
       setAuthReady(true);
       if (!next) {
@@ -148,7 +195,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       subscription.subscription.unsubscribe();
     };
-  }, []);
+  }, [discardCachedData]);
 
   // ------------------------------------------------------------ profile
 
@@ -197,12 +244,38 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (typeof window !== "undefined") window.localStorage.setItem(ORG_STORAGE_KEY, next);
   }, []);
 
+  /**
+   * Ends the session, and empties this browser of the account's data before the
+   * redirect rather than after the next sign-in.
+   *
+   * ORDER IS THE WHOLE POINT. Local state goes first, unconditionally, because
+   * that is the part that protects the next person to touch the keyboard. Only
+   * then is the server asked to revoke the refresh token.
+   *
+   * A FAILED REVOCATION IS REPORTED, NOT SWALLOWED. Supabase's logout answered
+   * 503 during testing and the app walked to the sign-in page as though nothing
+   * had happened. The local session is gone either way — signOut clears storage
+   * before it calls out — but a refresh token that was never revoked is still
+   * live on the server, and on a shared or public machine the person signing
+   * out is entitled to know that. The caller decides how to say so; this throws
+   * so it cannot be missed.
+   */
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    if (typeof window !== "undefined") window.localStorage.removeItem(ORG_STORAGE_KEY);
+    clearAccountStorage();
     setOrganisationId(null);
     setPayload(null);
-  }, []);
+    cacheOwnerRef.current = null;
+    discardCachedData();
+
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) {
+      throw new Error(
+        "You are signed out on this device, but we could not reach the server to end the " +
+          "session everywhere. If this is a shared computer, sign out again once you are back " +
+          "online.",
+      );
+    }
+  }, [discardCachedData]);
 
   const signInWithPassword = useCallback(async (email: string, password: string) => {
     const { error: authError } = await supabase.auth.signInWithPassword({ email, password });

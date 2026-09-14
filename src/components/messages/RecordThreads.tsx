@@ -15,6 +15,7 @@ import {
   type ConversationFilter,
   type ConversationKind,
 } from "@/lib/queries";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * The conversations attached to one record, plus a way to open another.
@@ -155,7 +156,7 @@ export function RecordThreads({
                       setBody("");
                       toast.success("Thread opened.");
                     },
-                    onError: (error) => toast.error(error.message),
+                    onError: (error) => toast.error(describeApiError(error)),
                   },
                 )
               }

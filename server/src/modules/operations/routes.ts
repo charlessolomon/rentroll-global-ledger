@@ -544,6 +544,81 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
     },
   );
 
+
+  /**
+   * THE BUILDINGS THIS PERSON LOOKS AFTER. No money, by construction.
+   *
+   * The field screen used to count these from GET /properties, which is gated
+   * on `property.view` — a permission the `field` role does not hold and must
+   * not be given, because that payload carries each property's annualised rent
+   * roll and a caretaker's screen shows no money at all.
+   *
+   * So the request 404'd, the page ignored the error, and the stat fell back to
+   * whatever was already in the query cache: on a fresh load, nothing; after
+   * another account had used the same browser, THEIR figure. A caretaker
+   * scoped to two buildings was shown the whole portfolio's five.
+   *
+   * This returns the same set RLS would give them anywhere else — layer 4,
+   * their membership's property scope — carrying only what the field screen
+   * actually draws: the name, the unit count, and the jurisdiction code that
+   * decides how much entry notice a tenant is owed before a caretaker turns up
+   * at their door. No rent, no arrears, no rent roll.
+   */
+  app.get(
+    "/organisations/:organisationId/field/properties",
+    {
+      schema: {
+        params,
+        response: {
+          200: z.object({
+            properties: z.array(
+              z.object({
+                id: z.string(),
+                name: z.string(),
+                jurisdictionCode: z.string(),
+                unitCount: z.number(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId } = request.params;
+
+      return readAsUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth, organisationId);
+        requireVisibility(context, "workorder.view");
+
+        const { rows } = await client.query<{
+          id: string;
+          name: string;
+          jurisdiction_code: string;
+          unit_count: number;
+        }>(
+          `
+          select p.id, p.name, p.jurisdiction_code,
+                 (select count(*) from public.units u
+                   where u.property_id = p.id and u.archived_at is null)::int as unit_count
+          from public.properties p
+          where p.archived_at is null
+          order by p.name
+          `,
+        );
+
+        return {
+          properties: rows.map((r) => ({
+            id: r.id,
+            name: r.name,
+            jurisdictionCode: r.jurisdiction_code,
+            unitCount: r.unit_count,
+          })),
+        };
+      });
+    },
+  );
+
   // ------------------------------------------------------------- audit
 
   app.get(

@@ -564,8 +564,12 @@ export async function accountingRoutes(fastify: FastifyInstance): Promise<void> 
             count: row.count,
           })),
           basis:
-            "Income is what was received in the period. Expenses are what was incurred in it, " +
-            "whether or not they have been paid yet. Figures are never added across currencies.",
+            "Income is what was received AND APPLIED to a charge in the period: a payment " +
+            "counts for the part of it that settled something, not its face value. Expenses " +
+            "are what was incurred in the period, whether or not they have been paid yet. " +
+            "Figures are never added across currencies. The Dashboard and Money pages report " +
+            "cash received instead, which is the same figure plus any unapplied credit — they " +
+            "show the split so the two reconcile.",
         };
       });
     },

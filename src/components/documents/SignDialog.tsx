@@ -17,6 +17,7 @@ import { Pill } from "@/components/kit/Pill";
 import { useInitialBlock, useSignDocument } from "@/lib/queries";
 import type { DocumentDetail, DocumentSignature } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * SIGNING, WITH INITIALS.
@@ -89,7 +90,7 @@ export function SignDialog({
   const applyInitial = (blockKey: string) => {
     initialBlock.mutate(
       { documentId: document.id, signatureId: signature.id, blockKey },
-      { onError: (error) => toast.error(error.message) },
+      { onError: (error) => toast.error(describeApiError(error)) },
     );
   };
 
@@ -112,7 +113,7 @@ export function SignDialog({
           );
           onOpenChange(false);
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };

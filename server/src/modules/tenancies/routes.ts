@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { readAsUser, withUser } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
-import { loadOrgContext, requirePermission, requireVisibility } from "../../lib/access.js";
+import {
+  loadOrgContext,
+  requireInternal,
+  requirePermission,
+  requireVisibility,
+} from "../../lib/access.js";
 import { notFound, unprocessable } from "../../lib/errors.js";
 import {
   buildRentSchedule,
@@ -48,6 +53,33 @@ export async function tenancyRoutes(fastify: FastifyInstance): Promise<void> {
       return readAsUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
         requireVisibility(context, "tenancy.view");
+        /**
+         * STAFF ONLY, AND SAYING SO OUT LOUD.
+         *
+         * An owner holds tenancy.view and RLS grants them the tenancy rows on
+         * property they own — but NOT the tenant's party row, which carries a
+         * name, email, phone, employer and income. The join to public.parties
+         * below is inner, so those rows were silently deleted from the result
+         * and an owner with two let properties was told "0 in your scope. No
+         * tenancies yet."
+         *
+         * That is the worst of the three possible answers. It is not a refusal,
+         * so nothing suggests looking elsewhere; it is not the data, so nothing
+         * is usable; and it is not true, so an owner reading it concludes their
+         * agent has let nothing. A silent truncation across a privacy boundary
+         * always reads as a fact about the world.
+         *
+         * Left-joining instead would trade the false empty state for a false
+         * financial one: charge_balances is invisible to an owner too, so every
+         * tenancy would report zero outstanding on a portfolio that is in
+         * arrears. Wrong money is worse than no money.
+         *
+         * So this refuses, in the same words /app/money already uses for the
+         * same reason, and the owner's real answer stays where it is correct
+         * and complete: My portfolio, which is built from the owner endpoints
+         * and does show their occupancy and their arrears.
+         */
+        requireInternal(context);
 
         const { rows } = await client.query(
           `

@@ -37,6 +37,7 @@ import { useCan } from "@/lib/session-context";
 import { useSaveVendor, useVendorDirectory } from "@/lib/queries";
 import { VendorSheet } from "@/components/operations/VendorSheet";
 import { formatDecimal } from "@/lib/money";
+import { describeApiError } from "@/lib/form-errors";
 
 export const Route = createFileRoute("/app/maintenance/vendors")({
   head: () => ({
@@ -237,7 +238,7 @@ function VendorDialog({
           toast.success(`${name.trim()} added.`);
           onOpenChange(false);
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };

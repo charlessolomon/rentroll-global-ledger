@@ -5,6 +5,7 @@ import { readAsUser, withUser, type Queryable } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
 import { loadOrgContext, requirePermission } from "../../lib/access.js";
 import { unprocessable } from "../../lib/errors.js";
+import { buildRentSchedule } from "../../lib/fees.js";
 
 /**
  * BULK IMPORT.
@@ -404,6 +405,21 @@ export async function importRoutes(fastify: FastifyInstance): Promise<void> {
     rows: z.array(importRow).min(1).max(1000),
     /** Where properties this import creates will live. */
     jurisdictionCode: z.string().max(10).optional(),
+    /**
+     * WHETHER RENT FOR ALREADY-ELAPSED PERIODS IS STILL OWED.
+     *
+     * An agency migrating in has, in the ordinary case, already collected the
+     * rent for periods that have finished — through a bank account, a
+     * spreadsheet, or the system they are leaving. Raising those periods as
+     * live arrears would hand them a fabricated debt on day one and put a
+     * number on the dashboard no tenant actually owes.
+     *
+     * So elapsed periods are raised and immediately written off as settled
+     * before migration: the ledger is complete and auditable, and the arrears
+     * figure is true. An agency that genuinely IS owed the history sets this,
+     * and every elapsed period lands as an open balance instead.
+     */
+    elapsedRentOutstanding: z.boolean().optional().default(false),
   });
 
   /**
@@ -496,6 +512,8 @@ export async function importRoutes(fastify: FastifyInstance): Promise<void> {
               people: z.number(),
               tenancies: z.number(),
               agreements: z.number(),
+              charges: z.number(),
+              chargesSettledOnMigration: z.number(),
             }),
           }),
         },
@@ -528,7 +546,30 @@ export async function importRoutes(fastify: FastifyInstance): Promise<void> {
           );
         }
 
-        const created = { properties: 0, units: 0, people: 0, tenancies: 0, agreements: 0 };
+        const created = {
+          properties: 0,
+          units: 0,
+          people: 0,
+          tenancies: 0,
+          agreements: 0,
+          charges: 0,
+          chargesSettledOnMigration: 0,
+        };
+
+        /**
+         * Today, ACCORDING TO POSTGRES.
+         *
+         * charge_balances decides overdue against `current_date`, so the cutoff
+         * for "this period has already elapsed" must come from the same clock.
+         * Taking it from the Node process instead would put the two a day out
+         * whenever the API host and the database disagree about the date — and
+         * a period settled on one side of midnight and judged on the other is
+         * exactly the boundary an import lands on.
+         */
+        const { rows: clock } = await client.query<{ today: string }>(
+          "select current_date::text as today",
+        );
+        const today = clock[0]?.today ?? new Date().toISOString().slice(0, 10);
 
         // Resolved within the loop as rows create things later rows reuse.
         const propertyIds = new Map<string, string>();
@@ -646,6 +687,79 @@ export async function importRoutes(fastify: FastifyInstance): Promise<void> {
             ],
           );
           created.tenancies += 1;
+
+          /**
+           * THE RENT SCHEDULE. Without this an import produced tenancies with
+           * an empty ledger.
+           *
+           * This was the single most consequential gap in the product: sixty
+           * tenancies would import cleanly, and every dashboard would then
+           * report nothing owed, nothing overdue, and nothing to collect
+           * against any of them. Not an error anywhere — just an agency
+           * confidently looking at a rent roll of zero. The interactive
+           * `POST /tenancies` path has always raised the whole term's schedule
+           * up front; the bulk path, which is the one an agency actually
+           * arrives through, never did.
+           *
+           * Same generator as the interactive path, deliberately: an imported
+           * tenancy and a keyed-in one must produce the same ledger, or the
+           * migration route quietly becomes a second, subtly different product.
+           */
+          const schedule = buildRentSchedule({
+            rent: row.rentAmount,
+            cycle: row.rentCycle,
+            startDate: row.startDate,
+            endDate: row.endDate,
+          });
+
+          for (const period of schedule) {
+            /**
+             * ELAPSED means the period has FINISHED, not merely started.
+             *
+             * The period a tenancy is currently in is left open even though its
+             * due date has passed — for advance rent it is due on day one and
+             * may well be genuinely unpaid, and closing it would hide live
+             * arrears. Only periods that have run their course are treated as
+             * history handled elsewhere.
+             */
+            const elapsed = period.periodEnd < today;
+            const settle = elapsed && !input.elapsedRentOutstanding;
+
+            await client.query(
+              `
+              insert into public.charges
+                (organisation_id, tenancy_id, kind, label, amount, currency,
+                 due_date, period_start, period_end, refundable,
+                 written_off_at, written_off_reason)
+              values ($1, $2, 'rent', $3, $4::numeric, $5::public.currency_code,
+                      $6::date, $7::date, $8::date, false,
+                      case when $9 then now() else null end,
+                      case when $9 then $10 else null end)
+              `,
+              [
+                organisationId,
+                tenancyRows[0]?.id,
+                period.label,
+                period.amount,
+                row.rentCurrency,
+                period.dueDate,
+                period.periodStart,
+                period.periodEnd,
+                settle,
+                // The reason is not decoration. A write-off can mean
+                // "uncollectable" or "already collected", and an auditor
+                // looking at this row a year from now must be able to tell
+                // which — including which import did it and when.
+                `Settled before migration: this period ended on ${period.periodEnd}, ` +
+                  `before the tenancy was imported on ${today}. Rent for it was collected ` +
+                  `outside Rentroll. Raised so the ledger is complete, written off so it ` +
+                  `is not counted as arrears.`,
+              ],
+            );
+
+            created.charges += 1;
+            if (settle) created.chargesSettledOnMigration += 1;
+          }
 
           /**
            * The scanned agreement, filed against its tenancy.

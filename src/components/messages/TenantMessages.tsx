@@ -11,6 +11,7 @@ import {
   useMarkConversationRead,
   useSendMessage,
 } from "@/lib/queries";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * MESSAGES, FOR THE TENANT.
@@ -124,7 +125,7 @@ function OpenThread({ conversationId, onBack }: { conversationId: string; onBack
               onSend={(input) =>
                 send.mutate(
                   { conversationId, ...input },
-                  { onError: (error) => toast.error(error.message) },
+                  { onError: (error) => toast.error(describeApiError(error)) },
                 )
               }
             />

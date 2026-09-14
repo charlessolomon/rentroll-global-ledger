@@ -27,6 +27,8 @@ import {
   useUpdateProperty,
   type PropertyType,
 } from "@/lib/queries";
+import { describeApiError, fieldErrors, labelForField } from "@/lib/form-errors";
+import { cn } from "@/lib/utils";
 
 /**
  * ADD OR EDIT A PROPERTY.
@@ -113,11 +115,40 @@ export function PropertyDialog({
   );
 
   const [draft, setDraft] = useState<PropertyDraft>(existing ?? emptyDraft(enabled[0] ?? "NG-LA"));
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   const editing = Boolean(existing?.id);
   const pending = create.isPending || update.isPending;
-  const set = <K extends keyof PropertyDraft>(key: K, value: PropertyDraft[K]) =>
+  const set = <K extends keyof PropertyDraft>(key: K, value: PropertyDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
+    setErrors((current) => {
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key as string];
+      return next;
+    });
+  };
+
+  const onError = (error: unknown) => {
+    setErrors(fieldErrors(error));
+    toast.error(describeApiError(error));
+  };
+
+  /**
+   * THE SAME RANGE THE API ENFORCES (1800-2100), checked here too.
+   *
+   * Not a substitute for the server check — the server is the authority and
+   * still rejects out-of-range years — but a round trip to be told "1800 to
+   * 2100" is a worse experience than being told before pressing Save.
+   */
+  const YEAR_MIN = 1800;
+  const YEAR_MAX = 2100;
+  const yearValue = draft.yearBuilt.trim();
+  const yearOutOfRange =
+    yearValue !== "" && (Number(yearValue) < YEAR_MIN || Number(yearValue) > YEAR_MAX);
+  const yearError =
+    errors["yearBuilt"] ??
+    (yearOutOfRange ? `Enter a year between ${YEAR_MIN} and ${YEAR_MAX}.` : undefined);
 
   const complete =
     draft.name.trim() !== "" &&
@@ -125,9 +156,12 @@ export function PropertyDialog({
     draft.city.trim() !== "" &&
     draft.region.trim() !== "" &&
     draft.jurisdictionCode !== "" &&
+    !yearOutOfRange &&
     (draft.applicationFeeMode === "none" || draft.applicationFeeAmount.trim() !== "");
 
   const save = () => {
+    setErrors({});
+
     const feeFields =
       draft.applicationFeeMode === "none"
         ? { applicationFeeMode: "none" as const }
@@ -158,7 +192,7 @@ export function PropertyDialog({
             onOpenChange(false);
             onSaved?.(result.id);
           },
-          onError: (error) => toast.error(error.message),
+          onError,
         },
       );
       return;
@@ -172,7 +206,7 @@ export function PropertyDialog({
           onOpenChange(false);
           onSaved?.(result.id);
         },
-        onError: (error) => toast.error(error.message),
+        onError,
       },
     );
   };
@@ -300,8 +334,18 @@ export function PropertyDialog({
               placeholder="2018"
               inputMode="numeric"
               maxLength={4}
-              className="tabular w-32"
+              aria-invalid={yearError ? true : undefined}
+              aria-describedby={yearError ? "property-year-error" : undefined}
+              className={cn(
+                "tabular w-32",
+                yearError && "border-overdue focus-visible:ring-overdue",
+              )}
             />
+            {yearError ? (
+              <p id="property-year-error" role="alert" className="text-xs text-overdue">
+                {yearError}
+              </p>
+            ) : null}
           </div>
 
           <div className="space-y-1.5">
@@ -382,6 +426,18 @@ export function PropertyDialog({
             />
           </div>
         </div>
+
+        {Object.keys(errors).filter((key) => key !== "yearBuilt").length > 0 ? (
+          <p
+            role="alert"
+            className="rounded-md border border-overdue/40 bg-overdue/5 px-3 py-2 text-sm text-overdue"
+          >
+            {Object.entries(errors)
+              .filter(([key]) => key !== "yearBuilt")
+              .map(([key, message]) => `${labelForField(key)}: ${message}`)
+              .join(" ")}
+          </p>
+        ) : null}
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

@@ -66,10 +66,17 @@ export function occupancy(units: Unit[]): Occupancy {
   };
 }
 
-export function daysUntil(iso: string, today = new Date()): number {
-  const target = new Date(`${iso}T00:00:00Z`).getTime();
+export function daysUntil(iso: string | null | undefined, today = new Date()): number {
+  const target = parseIsoDay(iso);
+  if (!target) return Number.NaN;
+
+  // BOTH SIDES TRUNCATED TO THEIR UTC DAY. `iso` may now carry a time — a
+  // timestamptz column sends one — and comparing instants makes a work order
+  // reported at 23:59 read as a whole day further away than one reported at
+  // 00:01 on the same date. "Days until" is a question about the calendar.
+  const targetDay = Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate());
   const now = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  return Math.round((target - now) / 86_400_000);
+  return Math.round((targetDay - now) / 86_400_000);
 }
 
 export function expiringSoon(tenancies: Tenancy[], withinDays = 120): Tenancy[] {
@@ -93,11 +100,71 @@ export function propertySummary(property: Property, units: Unit[], tenancies: Te
   };
 }
 
-export function formatDate(iso: string, jurisdictionDateFormat?: string): string {
-  const date = new Date(`${iso}T00:00:00Z`);
+/**
+ * PARSE A DATE THE API MIGHT SEND, IN ANY OF THE SHAPES IT SENDS IT.
+ *
+ * The API returns two different things and always has: `date` columns come back
+ * as "2026-09-01", `timestamptz` columns as "2026-09-01T10:23:00.000Z". The old
+ * formatter handled only the first, by concatenating a time onto it —
+ * `new Date(`${iso}T00:00:00Z`)` — which turns any value that already carries a
+ * time into "2026-09-01T10:23:00.000ZT00:00:00Z", an Invalid Date, and renders
+ * as the literal string "NaN Invalid Date NaN".
+ *
+ * Call sites had been papering over it individually with `.slice(0, 10)`, which
+ * works right up until somebody adds a call site and does not know to. Two of
+ * them already had not: the application header and the work-order header, both
+ * reading timestamptz columns. Normalising here fixes those and every future
+ * one, and makes the `.slice(0, 10)` at the other call sites harmless.
+ *
+ * Returns null for anything unparseable, so callers render a dash rather than
+ * arithmetic noise.
+ */
+export function parseIsoDay(iso: string | null | undefined): Date | null {
+  if (typeof iso !== "string") return null;
+  const trimmed = iso.trim();
+  if (trimmed === "") return null;
+
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.exec(trimmed);
+  if (dateOnly) {
+    const parsed = new Date(`${trimmed}T00:00:00Z`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export const NO_DATE = "—";
+
+export function formatDate(
+  iso: string | null | undefined,
+  jurisdictionDateFormat?: string,
+): string {
+  const date = parseIsoDay(iso);
+  if (!date) return NO_DATE;
+
   const day = String(date.getUTCDate()).padStart(2, "0");
   const month = date.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
   const year = date.getUTCFullYear();
   if (jurisdictionDateFormat?.startsWith("MM")) return `${month} ${day}, ${year}`;
   return `${day} ${month} ${year}`;
+}
+
+/**
+ * A date with the time of day, for records where the hour is the point — when a
+ * work order was reported, when an application arrived.
+ */
+export function formatDateTime(
+  iso: string | null | undefined,
+  jurisdictionDateFormat?: string,
+): string {
+  const date = parseIsoDay(iso);
+  if (!date) return NO_DATE;
+
+  const time = date.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  });
+  return `${formatDate(iso, jurisdictionDateFormat)} at ${time}`;
 }

@@ -141,6 +141,7 @@ export function RentTimeline({
             label ??
             `Rent timeline from ${formatDate(startDate, dateFormat)} to ${formatDate(endDate, dateFormat)}. ` +
               `${geometry.paidCount} of ${segments.length} periods paid` +
+              (geometry.partPaidCount > 0 ? `, ${geometry.partPaidCount} partly paid` : "") +
               (geometry.overdueCount > 0 ? `, ${geometry.overdueCount} overdue.` : ".")
           }
         >
@@ -162,20 +163,35 @@ export function RentTimeline({
                   style={{ left: `${segment.left}%`, width: `${segment.width}%` }}
                   aria-label={`${segment.label}: ${STATUS_LABEL[segment.status]}`}
                 >
-                  {/* Part paid shows the proportion settled, so a tenant who
-                      has paid most of a period does not read as simply "not
-                      paid". */}
-                  {segment.status === "part_paid" ? (
+                  {/* THE PROPORTION SETTLED, drawn for any segment that has
+                      one — not only for `part_paid`.
+
+                      charge_balances ranks `overdue` ABOVE `part_paid` on
+                      purpose: a charge that is both late and partly paid is
+                      still late, and an arrears list that hides it is worse
+                      than useless. But that precedence used to reach this bar
+                      as well, so a charge with money against it that happened
+                      to be late lost its paid portion entirely and drew as
+                      100% hatched. An annual Lagos tenancy two thirds paid
+                      rendered as though nothing had been received against it —
+                      the single most common arrears state in the product,
+                      shown as the worst possible one.
+
+                      Keying off the fraction rather than the status keeps the
+                      bar's own promise: filled is paid, and it is paid whether
+                      or not the remainder is late. */}
+                  {segment.paidFraction > 0 && segment.status !== "paid" ? (
                     <span
-                      className="absolute inset-y-0 left-0 bg-paid"
+                      className="absolute inset-y-0 left-0 z-[1] bg-paid"
                       style={{ width: `${segment.paidFraction * 100}%` }}
+                      aria-hidden
                     />
                   ) : null}
                   {segment.status === "overdue" ? (
-                    // `text-background` rather than a fixed colour: the hatch
-                    // sits on the solid overdue fill and must stay visible when
-                    // the theme flips.
-                    <svg className="absolute inset-0 h-full w-full text-background">
+                    <svg
+                      className="absolute inset-y-0 right-0 h-full text-background"
+                      style={{ width: `${(1 - segment.paidFraction) * 100}%` }}
+                    >
                       <rect width="100%" height="100%" fill={`url(#${hatchId})`} />
                     </svg>
                   ) : null}
@@ -248,6 +264,8 @@ interface Geometry {
   todayPercent: number | null;
   daysRemaining: number;
   paidCount: number;
+  /** Segments carrying money that are not fully settled — late ones included. */
+  partPaidCount: number;
   overdueCount: number;
 }
 
@@ -275,6 +293,7 @@ export function layout(
       todayPercent: null,
       daysRemaining: 0,
       paidCount: 0,
+      partPaidCount: 0,
       overdueCount: 0,
     };
   }
@@ -318,6 +337,7 @@ export function layout(
     todayPercent,
     daysRemaining: Math.ceil((end - now) / 86_400_000),
     paidCount: positioned.filter((s) => s.status === "paid").length,
+    partPaidCount: positioned.filter((s) => s.status !== "paid" && s.paidFraction > 0).length,
     overdueCount: positioned.filter((s) => s.status === "overdue").length,
   };
 }

@@ -52,6 +52,27 @@ async function nextReference(client: Queryable, organisationId: string): Promise
   return rows[0]?.reference ?? "WO-00001";
 }
 
+/**
+ * THE RATE UNIT, WITHOUT THE PREPOSITION.
+ *
+ * Every surface renders this field as `per {unit}`, so the stored value must be
+ * the bare noun — "visit", "hour". Values carrying their own "per " have got in
+ * regardless, from seed data and from the free-text side of the API, and they
+ * render as "₦50,000 per per visit".
+ *
+ * Stripped on the way in rather than patched on the way out: one write path,
+ * many read paths, and a value that is wrong in the database will eventually be
+ * read by something that has not learned to compensate.
+ */
+function normaliseRateUnit(unit: string | null | undefined): string | null {
+  if (unit === undefined || unit === null) return null;
+  const bare = unit
+    .trim()
+    .replace(/^per\s+/i, "")
+    .trim();
+  return bare === "" ? null : bare;
+}
+
 export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<void> {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
 
@@ -109,7 +130,7 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
             input.email ?? null,
             input.rateAmount ?? null,
             input.rateCurrency ?? null,
-            input.rateUnit ?? null,
+            normaliseRateUnit(input.rateUnit),
           ],
         );
 
@@ -196,7 +217,7 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
             input.rateAmount ?? null,
             input.rateCurrency ?? null,
             input.rateUnit !== undefined,
-            input.rateUnit ?? null,
+            normaliseRateUnit(input.rateUnit),
             input.active ?? null,
           ],
         );

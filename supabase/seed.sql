@@ -343,12 +343,49 @@ insert into public.charges (id, organisation_id, tenancy_id, kind, fee_type_id, 
   -- Second Lagos tenancy, part paid.
   ('e2000000-0000-4000-8000-000000000006','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000002','rent',          null,                                   'Annual rent 2026/27',   9000000,'NGN','2026-02-01','2026-02-01','2027-01-31',false),
   ('e2000000-0000-4000-8000-000000000007','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000002','fee',           'b1000000-0000-4000-8000-000000000001','Agency fee',             900000,'NGN','2026-02-01',null,null,false),
-  -- US monthly rent: several months raised, one now overdue.
-  ('e2000000-0000-4000-8000-000000000008','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000003','deposit',       'b1000000-0000-4000-8000-000000000007','Security deposit',         1850,'USD','2026-01-01',null,null,true),
-  ('e2000000-0000-4000-8000-000000000009','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000003','rent',          null,                                   'Rent June 2026',           1850,'USD','2026-06-01','2026-06-01','2026-06-30',false),
-  ('e2000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000003','rent',          null,                                   'Rent July 2026',           1850,'USD','2026-07-01','2026-07-01','2026-07-31',false),
-  ('e2000000-0000-4000-8000-00000000000b','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000003','rent',          null,                                   'Rent August 2026',         1850,'USD','2026-08-01','2026-08-01','2026-08-31',false),
-  ('e2000000-0000-4000-8000-00000000000c','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000004','rent',          null,                                   'Rent August 2026',         2750,'USD','2026-08-01','2026-08-01','2026-08-31',false);
+  ('e2000000-0000-4000-8000-000000000008','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000003','deposit',       'b1000000-0000-4000-8000-000000000007','Security deposit',         1850,'USD','2026-01-01',null,null,true);
+
+-- ------------------------------------------------- monthly rent, generated
+--
+-- WHY THIS IS GENERATED RATHER THAN LISTED.
+--
+-- These two tenancies used to carry a hand-picked handful of monthly charges —
+-- June, July and August for one, August alone for the other — with the months
+-- in between simply absent. The intent was to stage a small arrears story. The
+-- effect was a demo whose arithmetic did not close: a tenancy running since
+-- January showed three rent charges, and every "outstanding" figure derived
+-- from it was correspondingly too small.
+--
+-- It read as a live under-billing defect. A QA pass against this data reported
+-- it as exactly that, as a financial data-integrity failure affecting real
+-- tenants, and traced it to a charge-generation job that does not exist. Both
+-- real code paths — POST /tenancies, and now the CSV import — raise the whole
+-- term's schedule up front and always did. The gap was only ever here.
+--
+-- So the schedule is generated from the tenancy's own term, exactly as the
+-- application would generate it: one charge per month, due on the first of the
+-- period it covers. Demo data that cannot be reconciled against the product's
+-- own rules teaches whoever reads it the wrong thing about the product.
+insert into public.charges
+  (organisation_id, tenancy_id, kind, label, amount, currency, due_date, period_start, period_end, refundable)
+select
+  t.organisation_id,
+  t.id,
+  'rent',
+  'Rent ' || to_char(months.period, 'FMMonth YYYY'),
+  t.rent_amount,
+  t.rent_currency,
+  months.period,
+  months.period,
+  least((months.period + interval '1 month' - interval '1 day')::date, t.end_date),
+  false
+from public.tenancies t
+cross join lateral (
+  select generate_series(t.start_date, t.end_date, interval '1 month')::date as period
+) months
+where t.rent_cycle = 'monthly'
+  and t.organisation_id = 'd0000000-0000-4000-8000-00000000000a'
+  and months.period <= t.end_date;
 
 -- ----------------------------------------------------------------- payments
 
@@ -358,6 +395,60 @@ insert into public.payments (id, organisation_id, tenancy_id, party_id, amount, 
   ('f2000000-0000-4000-8000-000000000002','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000002','b2000000-0000-4000-8000-000000000003', 6000000,'NGN','2026-01-30','transfer','ASH-2026-000102','c0000000-0000-4000-8000-000000000002','Part payment; balance agreed for March'),
   ('f2000000-0000-4000-8000-000000000003','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000003','b2000000-0000-4000-8000-000000000004',    1850,'USD','2025-12-20','ach','ASH-2025-000455','c0000000-0000-4000-8000-000000000003','Security deposit'),
   ('f2000000-0000-4000-8000-000000000004','d0000000-0000-4000-8000-00000000000a','c2000000-0000-4000-8000-000000000003','b2000000-0000-4000-8000-000000000004',    3700,'USD','2026-06-01','card','ASH-2026-000388','c0000000-0000-4000-8000-000000000003','June and July rent');
+
+-- ------------------------------------- monthly rent received, generated
+--
+-- Paired with the generated schedule above. Two stories, both drawn from real
+-- arrears shapes rather than staged by leaving charges out:
+--
+--   DANA WHITFIELD paid January through May on the first of each month, then
+--   June and July together on one card payment (written by hand above). August
+--   and September are unpaid, so she is two months down — the ordinary case a
+--   collections screen exists for.
+--
+--   MARCUS REYES paid March through July in full and then made a part payment
+--   against August, leaving $900 of it short. September is untouched. That
+--   makes him PART PAID AND OVERDUE at once, which is the state the ledger
+--   ranks as overdue and which the rent timeline used to draw as though
+--   nothing had been received at all.
+insert into public.payments
+  (id, organisation_id, tenancy_id, party_id, amount, currency, received_on, method, reference, recorded_by, note)
+select
+  md5(t.id::text || ':' || to_char(period, 'YYYY-MM'))::uuid,
+  t.organisation_id,
+  t.id,
+  t.party_id,
+  case
+    when t.id = 'c2000000-0000-4000-8000-000000000004' and period = date '2026-08-01'
+      then t.rent_amount - 900
+    else t.rent_amount
+  end,
+  t.rent_currency,
+  period,
+  'ach',
+  -- A prefix of its own. The allocation below selects these rows by reference,
+  -- and the hand-written payments above are already 'ASH-2026-…' — matching on
+  -- that would have swept up the June/July card payment as well and
+  -- over-allocated it against a charge it had already settled.
+  -- right(), not left(): every tenancy uuid in this seed begins 'c2000000', so
+  -- the leading characters are identical and two tenants would share a payment
+  -- reference for the same month.
+  'ASH-RENT-' || to_char(period, 'YYYY-MM') || '-' || right(t.id::text, 4),
+  'c0000000-0000-4000-8000-000000000003',
+  'Rent for ' || to_char(period, 'FMMonth YYYY')
+from public.tenancies t
+cross join lateral (
+  select generate_series(
+    t.start_date,
+    case
+      when t.id = 'c2000000-0000-4000-8000-000000000003' then date '2026-05-01'
+      else date '2026-08-01'
+    end,
+    interval '1 month'
+  )::date as period
+) months
+where t.rent_cycle = 'monthly'
+  and t.organisation_id = 'd0000000-0000-4000-8000-00000000000a';
 
 -- Allocations. The triggers recompute charges.allocated_amount from these, so
 -- nothing here sets a balance by hand.
@@ -372,15 +463,34 @@ insert into public.allocations (organisation_id, payment_id, charge_id, amount, 
   -- part_paid and, being past its due date, reads as overdue.
   ('d0000000-0000-4000-8000-00000000000a','f2000000-0000-4000-8000-000000000002','e2000000-0000-4000-8000-000000000007', 900000,'c0000000-0000-4000-8000-000000000002'),
   ('d0000000-0000-4000-8000-00000000000a','f2000000-0000-4000-8000-000000000002','e2000000-0000-4000-8000-000000000006',5100000,'c0000000-0000-4000-8000-000000000002'),
-  ('d0000000-0000-4000-8000-00000000000a','f2000000-0000-4000-8000-000000000003','e2000000-0000-4000-8000-000000000008',   1850,'c0000000-0000-4000-8000-000000000003'),
-  ('d0000000-0000-4000-8000-00000000000a','f2000000-0000-4000-8000-000000000004','e2000000-0000-4000-8000-000000000009',   1850,'c0000000-0000-4000-8000-000000000003'),
-  ('d0000000-0000-4000-8000-00000000000a','f2000000-0000-4000-8000-000000000004','e2000000-0000-4000-8000-00000000000a',   1850,'c0000000-0000-4000-8000-000000000003');
+  ('d0000000-0000-4000-8000-00000000000a','f2000000-0000-4000-8000-000000000003','e2000000-0000-4000-8000-000000000008',   1850,'c0000000-0000-4000-8000-000000000003');
+
+-- Each generated payment against the rent period it was for, matched on the
+-- period rather than on a hand-copied charge id — the schedule above is
+-- generated, so there are no literal ids here to keep in step with it.
+insert into public.allocations (organisation_id, payment_id, charge_id, amount, created_by)
+select p.organisation_id, p.id, c.id, p.amount, 'c0000000-0000-4000-8000-000000000003'
+from public.payments p
+join public.charges c
+  on c.tenancy_id = p.tenancy_id
+ and c.kind = 'rent'
+ and c.period_start = p.received_on
+where p.organisation_id = 'd0000000-0000-4000-8000-00000000000a'
+  and p.reference like 'ASH-RENT-%';
+
+insert into public.allocations (organisation_id, payment_id, charge_id, amount, created_by)
+select c.organisation_id, 'f2000000-0000-4000-8000-000000000004', c.id, c.amount,
+       'c0000000-0000-4000-8000-000000000003'
+from public.charges c
+where c.tenancy_id = 'c2000000-0000-4000-8000-000000000003'
+  and c.kind = 'rent'
+  and c.period_start in (date '2026-06-01', date '2026-07-01');
 
 -- ----------------------------------------------------------------- operations
 
 insert into public.vendors (id, organisation_id, party_id, name, trade, phone, rate_amount, rate_currency, rate_unit) values
-  ('a4000000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-000000000007','Emeka Obi','Plumbing','+234 807 445 2210',35000,'NGN','per visit'),
-  ('a4000000-0000-4000-8000-000000000002','d0000000-0000-4000-8000-00000000000a',null,'BrightSpark Electrical','Electrical','+234 802 118 6640',50000,'NGN','per visit');
+  ('a4000000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-000000000007','Emeka Obi','Plumbing','+234 807 445 2210',35000,'NGN','visit'),
+  ('a4000000-0000-4000-8000-000000000002','d0000000-0000-4000-8000-00000000000a',null,'BrightSpark Electrical','Electrical','+234 802 118 6640',50000,'NGN','visit');
 
 -- closed_at is set in the INSERT, not patched afterwards:
 -- work_orders_closed_shape is a plain CHECK and fires immediately, so a closed

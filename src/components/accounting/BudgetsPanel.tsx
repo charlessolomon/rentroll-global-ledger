@@ -39,6 +39,7 @@ import {
 } from "@/lib/queries";
 import { formatDecimal } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { describeApiError } from "@/lib/form-errors";
 
 /**
  * BUDGET AGAINST ACTUAL.
@@ -246,7 +247,7 @@ function BudgetDialog({
           onOpenChange(false);
           setAmount("");
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) => toast.error(describeApiError(error)),
       },
     );
   };
