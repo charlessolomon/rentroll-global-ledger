@@ -65,7 +65,13 @@ for (const [name, why] of HOST_SPECIFIC) {
 
 console.log("\nRequired in production, and easy to forget");
 console.log("-".repeat(62));
-for (const name of ["DATABASE_SSL_CA", "NOTIFICATION_EMAIL_FROM", "RESEND_API_KEY", "SMTP_HOST", "SECRETS_ENCRYPTION_KEY"]) {
+for (const name of [
+  "DATABASE_SSL_CA",
+  "NOTIFICATION_EMAIL_FROM",
+  "RESEND_API_KEY",
+  "SMTP_HOST",
+  "SECRETS_ENCRYPTION_KEY",
+]) {
   const present = process.env[name] !== undefined && process.env[name] !== "";
   console.log(`  ${present ? "set    " : "UNSET  "} ${name}`);
 }
@@ -83,7 +89,9 @@ if (env) {
   console.log(`  step-up MFA required        ${env.REQUIRE_MFA_FOR_SENSITIVE_ACTIONS}`);
   console.log(`  CORS origins                ${env.corsAllowedOrigins.join(", ")}`);
   console.log(`  database pooler port        ${new URL(env.DATABASE_URL).port || "(default)"}`);
-  console.log(`  identity provider           ${env.SMILE_API_KEY ? `Smile (${env.SMILE_ENVIRONMENT})` : "mock"}`);
+  console.log(
+    `  identity provider           ${env.SMILE_API_KEY ? `Smile (${env.SMILE_ENVIRONMENT})` : "mock"}`,
+  );
 }
 
 console.log();

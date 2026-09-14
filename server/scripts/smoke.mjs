@@ -736,6 +736,117 @@ console.log("\nowner — Tolu (external, US-based, owns in Lagos)");
   );
 }
 
+// -------------------------------------------------- the QA audit's findings
+//
+// Three defects a role-by-role QA pass found, each one invisible to every test
+// that existed. All three are about what a SPECIFIC role gets from a shared
+// endpoint, which is the seam this harness is for: identical URLs, different
+// people, different answers.
+
+console.log("\nQA findings — per-role answers on shared endpoints");
+{
+  // ---- the owner's false empty state.
+  //
+  // /tenancies inner-joins parties. An owner may read the tenancy rows on
+  // property they own and may NOT read the tenant's party row, so the join
+  // deleted every row they were entitled to and the page said "No tenancies
+  // yet" to a landlord with two let properties. A refusal is the honest
+  // answer; an empty list is a lie about their portfolio.
+  const owner = await signIn("tolu.adebayo@example.com");
+  const ownerTenancies = await get(owner, `/v1/organisations/${ORG_ASHGROVE}/tenancies`);
+  check(
+    "an owner is refused the staff tenancies list, not handed a false empty one",
+    ownerTenancies.status === 404,
+    `got ${ownerTenancies.status} with ${(ownerTenancies.body?.tenancies ?? []).length} rows`,
+  );
+
+  // The refusal is only defensible because their own screen works.
+  const portfolio = await get(owner, `/v1/organisations/${ORG_ASHGROVE}/owner`);
+  check(
+    "and their own portfolio screen still answers",
+    portfolio.status === 200 && (portfolio.body?.properties ?? []).length > 0,
+    `got ${portfolio.status}`,
+  );
+
+  // ---- the caretaker's building count.
+  //
+  // The field screen counted buildings from /properties, which is gated on
+  // property.view — a permission this role does not hold, and must not, since
+  // that payload carries each property's rent roll onto a screen whose whole
+  // premise is that it shows no money. The request 404'd, the page ignored it,
+  // and the stat fell back to whatever the previous account had left in cache.
+  const caretaker = await signIn("dan.okafor@ashgroveestates.ng");
+
+  const denied = await get(caretaker, `/v1/organisations/${ORG_ASHGROVE}/properties`);
+  check(
+    "a caretaker is still refused the money-carrying property list",
+    denied.status === 404,
+    `got ${denied.status}`,
+  );
+
+  const mine = await get(caretaker, `/v1/organisations/${ORG_ASHGROVE}/field/properties`);
+  const buildings = mine.body?.properties ?? [];
+  check("the field property list answers", mine.status === 200, `got ${mine.status}`);
+  check(
+    "a caretaker sees their OWN two buildings, not the whole portfolio",
+    buildings.length === 2,
+    `got ${buildings.length}`,
+  );
+  check(
+    "and it carries no money field of any kind",
+    buildings.every(
+      (b) => !Object.keys(b).some((k) => /amount|rent|currency|cost|fee|balance/i.test(k)),
+    ),
+    JSON.stringify(buildings[0] ?? {}),
+  );
+  check(
+    "it carries the jurisdiction code the entry-notice rule needs",
+    buildings.every((b) => typeof b.jurisdictionCode === "string" && b.jurisdictionCode !== ""),
+  );
+
+  // An unscoped role gets the whole portfolio from the same URL. Same endpoint,
+  // different people, different answers — the difference IS the security story.
+  const admin = await signIn("adaeze@ashgroveestates.ng");
+  const all = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/field/properties`);
+  check(
+    "an unscoped admin sees more buildings than the scoped caretaker on the same URL",
+    (all.body?.properties ?? []).length > buildings.length,
+    `admin ${(all.body?.properties ?? []).length} vs caretaker ${buildings.length}`,
+  );
+
+  // ---- voiding a payment: the permission split, proved rather than documented.
+  //
+  // Non-mutating on purpose. requirePermission runs before the UPDATE, so an
+  // agent is refused without a payment ever being touched; finance gets past
+  // the permission gate and falls through to "no such payment", which is the
+  // proof that the gate opened for them. Voiding a real demo payment to assert
+  // the happy path would corrupt the data every other check reads.
+  const nonexistent = "00000000-0000-4000-8000-0000000000ff";
+  const agent = await signIn("segun@ashgroveestates.ng");
+  const agentVoid = await post(
+    agent,
+    `/v1/organisations/${ORG_ASHGROVE}/payments/${nonexistent}/void`,
+    { reason: "smoke test — must be refused before it reaches the ledger" },
+  );
+  check(
+    "an agent records payments but is refused voiding one",
+    agentVoid.status === 403,
+    `got ${agentVoid.status}`,
+  );
+
+  const finance = await signIn("marissa@ashgroveestates.com");
+  const financeVoid = await post(
+    finance,
+    `/v1/organisations/${ORG_ASHGROVE}/payments/${nonexistent}/void`,
+    { reason: "smoke test — must pass the permission gate and stop at not-found" },
+  );
+  check(
+    "finance passes the void permission gate (404 or a second-factor demand, never 403)",
+    financeVoid.status === 404 || financeVoid.body?.error?.code === "mfa_required",
+    `got ${financeVoid.status} / ${financeVoid.body?.error?.code}`,
+  );
+}
+
 // ---------------------------------------------------------------- newer modules
 //
 // WHY THIS SECTION EXISTS.
@@ -1076,11 +1187,15 @@ console.log("\ninvitations");
     });
     check("an agent cannot invite", refused.status === 403, `got ${refused.status}`);
 
-    const foreign = await post(admin, "/v1/organisations/11111111-1111-4111-8111-111111111111/members", {
-      email: "someone-new@example.com",
-      name: "Should Not Exist",
-      roleKey: "agent",
-    });
+    const foreign = await post(
+      admin,
+      "/v1/organisations/11111111-1111-4111-8111-111111111111/members",
+      {
+        email: "someone-new@example.com",
+        name: "Should Not Exist",
+        roleKey: "agent",
+      },
+    );
     check(
       "inviting into an organisation you do not belong to is 404",
       foreign.status === 404,
@@ -1129,7 +1244,11 @@ console.log("\ninvitations");
       title: "Smoke check",
       scopePropertyIds: scopeTo ? [scopeTo] : [],
     });
-    check("an existing account is added rather than re-invited", invited.status === 200, `got ${invited.status}`);
+    check(
+      "an existing account is added rather than re-invited",
+      invited.status === 200,
+      `got ${invited.status}`,
+    );
     check("and no second invitation is sent", invited.body?.invitationSent === false);
 
     const scoped = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/members`);
@@ -1149,7 +1268,11 @@ console.log("\ninvitations");
       roleKey: bodeBefore.roleKey,
       ...(bodeBefore.title ? { title: bodeBefore.title } : {}),
     });
-    check("widening back to unrestricted succeeds", widened.status === 200, `got ${widened.status}`);
+    check(
+      "widening back to unrestricted succeeds",
+      widened.status === 200,
+      `got ${widened.status}`,
+    );
 
     const restored = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/members`);
     const bodeAfter = (restored.body?.members ?? []).find((m) => m.email === target);
@@ -1175,7 +1298,11 @@ console.log("\norganisation settings");
   const patched = await patch(admin, `/v1/organisations/${ORG_ASHGROVE}`, {
     supportPhone: "+234 000 000 0000",
   });
-  check("an admin can edit the organisation profile", patched.status === 200, `got ${patched.status}`);
+  check(
+    "an admin can edit the organisation profile",
+    patched.status === 200,
+    `got ${patched.status}`,
+  );
 
   const restore = await patch(admin, `/v1/organisations/${ORG_ASHGROVE}`, {
     supportPhone: before.body?.supportPhone ?? null,
