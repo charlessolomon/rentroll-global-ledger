@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ClipboardCheck, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell/AppShell";
+import { SubmissionStatusPill } from "@/components/inspections/SubmissionStatusPill";
 import { EmptyState } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,7 @@ import {
   useInspections,
   useProperties,
   useProperty,
+  useTenancies,
   useStartInspection,
   type InspectionRow,
 } from "@/lib/queries";
@@ -45,7 +47,7 @@ import { formatDate } from "@/lib/portfolio";
 export const Route = createFileRoute("/app/inspections/")({
   head: () => ({
     meta: [
-      { title: "Inspections | Rentroll" },
+      { title: "Move-in/Move-out Inspections | Rentroll" },
       {
         name: "description",
         content:
@@ -58,16 +60,42 @@ export const Route = createFileRoute("/app/inspections/")({
 
 function InspectionsPage() {
   const [status, setStatus] = useState<"open" | "completed" | "all">("all");
+  const [scope, setScope] = useState<"condition" | "move_in" | "move_out" | "other" | "all">(
+    "condition",
+  );
   const { data, isLoading, error, refetch } = useInspections({ status });
-  const inspections = data?.inspections ?? [];
+  const inspections = (data?.inspections ?? []).filter((inspection) => {
+    const condition = inspection.kind === "move_in" || inspection.kind === "move_out";
+    if (scope === "all") return true;
+    if (scope === "condition") return condition;
+    if (scope === "other") return !condition;
+    return inspection.kind === scope;
+  });
+  const overdue = inspections.filter((row) => row.submission?.status === "overdue").length;
 
   return (
     <AppShell
-      title="Inspections"
-      subtitle={isLoading ? "Loading…" : `${inspections.length} recorded`}
+      title="Move-in/Move-out Inspections"
+      subtitle={
+        isLoading
+          ? "Loading…"
+          : `${inspections.length} shown${overdue > 0 ? ` · ${overdue} tenant form${overdue === 1 ? "" : "s"} overdue` : ""}`
+      }
       actions={<StartInspectionDialog />}
     >
       <div className="mb-5 flex flex-wrap items-center gap-3">
+        <Select value={scope} onValueChange={(value) => setScope(value as typeof scope)}>
+          <SelectTrigger className="w-[15rem]" aria-label="Filter by kind">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="condition">Move-in and move-out</SelectItem>
+            <SelectItem value="move_in">Move-in only</SelectItem>
+            <SelectItem value="move_out">Move-out only</SelectItem>
+            <SelectItem value="other">Routine, mid-term and safety</SelectItem>
+            <SelectItem value="all">Every kind</SelectItem>
+          </SelectContent>
+        </Select>
         <Select value={status} onValueChange={(value) => setStatus(value as typeof status)}>
           <SelectTrigger className="w-[13rem]" aria-label="Filter by status">
             <SelectValue />
@@ -102,6 +130,9 @@ function InspectionsPage() {
                 <TableRow>
                   <TableHead>Kind</TableHead>
                   <TableHead>Where</TableHead>
+                  <TableHead>Tenant</TableHead>
+                  <TableHead>Tenant form due</TableHead>
+                  <TableHead>Tenant submission</TableHead>
                   <TableHead>Inspector</TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead>Progress</TableHead>
@@ -137,6 +168,17 @@ function InspectionListRow({ inspection }: { inspection: InspectionRow }) {
       </TableCell>
       <TableCell className="text-sm">
         {[inspection.unitLabel, inspection.propertyName].filter(Boolean).join(", ")}
+      </TableCell>
+      <TableCell className="text-sm">{inspection.tenantName ?? "—"}</TableCell>
+      <TableCell className="tabular text-sm">
+        {inspection.submission?.dueOn ? formatDate(inspection.submission.dueOn) : "—"}
+      </TableCell>
+      <TableCell>
+        {inspection.submission && inspection.submission.status !== "not_applicable" ? (
+          <SubmissionStatusPill status={inspection.submission.status} />
+        ) : (
+          <span className="text-xs text-muted-foreground">—</span>
+        )}
       </TableCell>
       <TableCell className="text-sm text-muted-foreground">
         {inspection.inspectorName ?? "—"}
@@ -177,6 +219,15 @@ function StartInspectionDialog() {
   const [kind, setKind] = useState("move_in");
   const [propertyId, setPropertyId] = useState("");
   const [unitId, setUnitId] = useState("");
+  const [tenancyId, setTenancyId] = useState("");
+  const { data: tenancyData } = useTenancies();
+  const needsTenancy = kind === "move_in" || kind === "move_out";
+  const tenancyOptions = (tenancyData?.tenancies ?? []).filter((row) =>
+    kind === "move_in"
+      ? row.status !== "ended" && row.status !== "cancelled"
+      : row.status !== "cancelled",
+  );
+  const chosenTenancy = tenancyOptions.find((row) => row.id === tenancyId);
 
   const { data: catalogue } = useInspectionCatalogue();
   const { data: propertyData } = useProperties();
@@ -228,48 +279,74 @@ function StartInspectionDialog() {
             ) : null}
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="inspection-property">Property</Label>
-            <Select
-              value={propertyId}
-              onValueChange={(value) => {
-                setPropertyId(value);
-                setUnitId("");
-              }}
-            >
-              <SelectTrigger id="inspection-property">
-                <SelectValue placeholder="Choose a property" />
-              </SelectTrigger>
-              <SelectContent>
-                {properties.map((property) => (
-                  <SelectItem key={property.id} value={property.id}>
-                    {property.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {needsTenancy ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="inspection-tenancy">Tenancy</Label>
+              <Select value={tenancyId} onValueChange={setTenancyId}>
+                <SelectTrigger id="inspection-tenancy">
+                  <SelectValue placeholder="Choose the tenant" />
+                </SelectTrigger>
+                <SelectContent>
+                  {tenancyOptions.map((row) => (
+                    <SelectItem key={row.id} value={row.id}>
+                      {row.tenantName} · {row.propertyName} {row.unitLabel}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                The tenant&apos;s condition form and photos are required. The deadline is set from
+                the tenancy dates and your jurisdiction&apos;s rules.
+              </p>
+            </div>
+          ) : null}
 
-          <div className="space-y-1.5">
-            <Label htmlFor="inspection-unit">Unit</Label>
-            <Select value={unitId} onValueChange={setUnitId} disabled={!propertyId}>
-              <SelectTrigger id="inspection-unit">
-                <SelectValue
-                  placeholder={propertyId ? "Whole property" : "Choose a property first"}
-                />
-              </SelectTrigger>
-              <SelectContent>
-                {units.map((unit) => (
-                  <SelectItem key={unit.id} value={unit.id}>
-                    {unit.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              Leave empty for a whole-property inspection.
-            </p>
-          </div>
+          {needsTenancy ? null : (
+            <>
+              <div className="space-y-1.5">
+                <Label htmlFor="inspection-property">Property</Label>
+                <Select
+                  value={propertyId}
+                  onValueChange={(value) => {
+                    setPropertyId(value);
+                    setUnitId("");
+                  }}
+                >
+                  <SelectTrigger id="inspection-property">
+                    <SelectValue placeholder="Choose a property" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {properties.map((property) => (
+                      <SelectItem key={property.id} value={property.id}>
+                        {property.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="inspection-unit">Unit</Label>
+                <Select value={unitId} onValueChange={setUnitId} disabled={!propertyId}>
+                  <SelectTrigger id="inspection-unit">
+                    <SelectValue
+                      placeholder={propertyId ? "Whole property" : "Choose a property first"}
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {units.map((unit) => (
+                      <SelectItem key={unit.id} value={unit.id}>
+                        {unit.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Leave empty for a whole-property inspection.
+                </p>
+              </div>
+            </>
+          )}
         </div>
 
         <DialogFooter>
@@ -277,14 +354,21 @@ function StartInspectionDialog() {
             Cancel
           </Button>
           <Button
-            disabled={!propertyId || startInspection.isPending}
+            disabled={(needsTenancy ? !chosenTenancy : !propertyId) || startInspection.isPending}
             onClick={() =>
               startInspection.mutate(
-                {
-                  kind,
-                  propertyId,
-                  ...(unitId ? { unitId } : {}),
-                },
+                needsTenancy && chosenTenancy
+                  ? {
+                      kind,
+                      propertyId: chosenTenancy.propertyId,
+                      unitId: chosenTenancy.unitId,
+                      tenancyId: chosenTenancy.id,
+                    }
+                  : {
+                      kind,
+                      propertyId,
+                      ...(unitId ? { unitId } : {}),
+                    },
                 {
                   onSuccess: (result) => {
                     setOpen(false);

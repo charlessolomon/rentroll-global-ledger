@@ -10,6 +10,7 @@ import {
   ShieldQuestion,
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { BackgroundCheckControl } from "@/components/applications/BackgroundCheck";
 import { EmptyState, SectionHeading } from "@/components/kit/Layout";
 import { MoneyText, RentText } from "@/components/kit/Money";
 import { Pill } from "@/components/kit/Pill";
@@ -180,6 +181,16 @@ function ApplicationDetail() {
                           </>
                         ) : null}
                       </Pill>
+                      {decided && application.decidedOn ? (
+                        <span className="text-xs font-medium">
+                          {application.status === "approved" ? "Approved" : "Declined"} on{" "}
+                          {formatDateTime(application.decidedOn, jurisdiction?.dateFormat)}
+                          {application.decidedByName ? ` by ${application.decidedByName}` : ""}
+                        </span>
+                      ) : null}
+                      {application.source === "email" ? (
+                        <Pill tone="info">Received by email</Pill>
+                      ) : null}
                       {application.submittedOn ? (
                         <span className="text-xs text-muted-foreground">
                           Submitted{" "}
@@ -312,6 +323,13 @@ function ApplicationDetail() {
             </div>
 
             <aside className="space-y-4">
+              <BackgroundCheckControl
+                applicationId={applicationId}
+                status={application.backgroundCheck?.status ?? "not_started"}
+                updatedAt={application.backgroundCheck?.updatedAt ?? null}
+                updatedByName={application.backgroundCheck?.updatedByName ?? null}
+                canEdit={canReview}
+              />
               <IdentityCard application={application} dateFormat={jurisdiction?.dateFormat} />
 
               {/* US jurisdictions only — the component returns null elsewhere,

@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Plus, Search, Users } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
+import { DensityToggle, SortableHead } from "@/components/kit/TableTools";
+import { useRowNavigation, useTableDensity, useTableSort } from "@/lib/table-tools";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import {
@@ -22,7 +24,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
-import { useParties } from "@/lib/queries";
+import { useParties, useVendors, type PartySummary } from "@/lib/queries";
+
+type ContactRow = PartySummary & { trade: string | null; source: "person" | "vendor" };
 import { Button } from "@/components/ui/button";
 import { PersonDialog } from "@/components/portfolio/PersonDialog";
 import { useCan } from "@/lib/session-context";
@@ -31,7 +35,7 @@ import { formatDecimal } from "@/lib/money";
 export const Route = createFileRoute("/app/people")({
   head: () => ({
     meta: [
-      { title: "People | Rentroll" },
+      { title: "Contacts | Rentroll" },
       {
         name: "description",
         content:
@@ -66,7 +70,46 @@ function PeoplePage() {
   const canAdd = useCan("property.edit");
 
   const { data, isLoading, error, refetch } = useParties(stage === "all" ? undefined : stage);
-  const parties = data?.parties ?? [];
+  const canSeeVendors = useCan("workorder.view");
+  const { data: vendorData } = useVendors(canSeeVendors);
+
+  const parties = useMemo(() => {
+    const people: ContactRow[] = (data?.parties ?? []).map((party) => ({
+      ...party,
+      trade: null,
+      source: "person" as const,
+    }));
+    if (stage !== "all" && stage !== "vendor") return people;
+    const known = new Set(
+      people
+        .flatMap((person) => [person.email?.toLowerCase(), person.phone?.replace(/\D/g, "")])
+        .filter((value): value is string => Boolean(value)),
+    );
+    const vendors: ContactRow[] = (vendorData?.vendors ?? [])
+      .filter((vendor) => vendor.active)
+      .filter(
+        (vendor) =>
+          !(vendor.email && known.has(vendor.email.toLowerCase())) &&
+          !(vendor.phone && known.has(vendor.phone.replace(/\D/g, ""))),
+      )
+      .map((vendor) => ({
+        id: `vendor-${vendor.id}`,
+        name: vendor.name,
+        email: vendor.email,
+        phone: vendor.phone,
+        avatarUrl: vendor.avatarUrl,
+        stage: "vendor" as const,
+        country: null,
+        reportingCurrency: null,
+        employer: null,
+        monthlyIncome: null,
+        tenancyCount: 0,
+        ownershipCount: 0,
+        trade: vendor.trade,
+        source: "vendor" as const,
+      }));
+    return [...people, ...vendors];
+  }, [data, vendorData, stage]);
 
   const filtered = parties.filter((party) => {
     if (query.trim() === "") return true;
@@ -74,10 +117,30 @@ function PeoplePage() {
     return haystack.toLowerCase().includes(query.trim().toLowerCase());
   });
 
+  const sortAccessors = useMemo(
+    () => ({
+      name: (p: (typeof parties)[number]) => p.name,
+      contact: (p: (typeof parties)[number]) => p.email ?? p.phone ?? "",
+      stage: (p: (typeof parties)[number]) => p.stage,
+      employer: (p: (typeof parties)[number]) => p.employer ?? p.trade ?? "",
+      income: (p: (typeof parties)[number]) =>
+        p.monthlyIncome ? Number(p.monthlyIncome.amount) : null,
+      holdings: (p: (typeof parties)[number]) => p.tenancyCount + p.ownershipCount,
+    }),
+    [],
+  );
+
+  const { sorted, sort, toggle } = useTableSort(filtered, sortAccessors, {
+    key: "name",
+    direction: "asc",
+  });
+  const { density, setDensity, rowClass } = useTableDensity("people");
+  const { containerProps, rowProps } = useRowNavigation({ rows: sorted });
+
   return (
     <AppShell
-      title="People"
-      subtitle={isLoading ? "Loading…" : `${parties.length} in your organisation`}
+      title="Contacts"
+      subtitle={isLoading ? "Loading…" : `${parties.length} contacts in your organisation`}
       actions={
         canAdd ? (
           <Button size="sm" onClick={() => setAdding(true)}>
@@ -137,27 +200,46 @@ function PeoplePage() {
           />
         }
       >
-        <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-plate">
-          <Table>
+        <div className="mb-2 flex justify-end">
+          <DensityToggle density={density} onChange={setDensity} />
+        </div>
+
+        <div
+          className="overflow-x-auto rounded-xl border border-border bg-card shadow-plate"
+          {...containerProps}
+        >
+          <Table className={rowClass}>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Contact</TableHead>
-                <TableHead>Stage</TableHead>
-                <TableHead>Employer</TableHead>
-                <TableHead className="text-right">Income</TableHead>
-                <TableHead className="text-right">Holdings</TableHead>
+                <SortableHead sortKey="name" sort={sort} onToggle={toggle}>
+                  Name
+                </SortableHead>
+                <SortableHead sortKey="contact" sort={sort} onToggle={toggle}>
+                  Contact
+                </SortableHead>
+                <SortableHead sortKey="stage" sort={sort} onToggle={toggle}>
+                  Stage
+                </SortableHead>
+                <SortableHead sortKey="employer" sort={sort} onToggle={toggle}>
+                  Employer / trade
+                </SortableHead>
+                <SortableHead sortKey="income" sort={sort} onToggle={toggle} align="right">
+                  Income
+                </SortableHead>
+                <SortableHead sortKey="holdings" sort={sort} onToggle={toggle} align="right">
+                  Holdings
+                </SortableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((party) => {
+              {sorted.map((party, rowIndex) => {
                 const income = party.monthlyIncome;
                 const stageValue = party.stage;
                 const avatar = party.avatarUrl;
                 const name = party.name;
 
                 return (
-                  <TableRow key={party.id}>
+                  <TableRow key={party.id} {...rowProps(rowIndex)}>
                     <TableCell>
                       <div className="flex items-center gap-2.5">
                         <Avatar className="h-8 w-8">
@@ -168,14 +250,30 @@ function PeoplePage() {
                       </div>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      <span className="block truncate">{party.email ?? "—"}</span>
-                      <span className="block text-xs">{party.phone ?? ""}</span>
+                      {party.email ? (
+                        <a
+                          href={`mailto:${party.email}`}
+                          className="focus-ringed block truncate hover:text-foreground hover:underline"
+                        >
+                          {party.email}
+                        </a>
+                      ) : (
+                        <span className="block">—</span>
+                      )}
+                      {party.phone ? (
+                        <a
+                          href={`tel:${party.phone.replace(/\s/g, "")}`}
+                          className="focus-ringed block text-xs hover:text-foreground hover:underline"
+                        >
+                          {party.phone}
+                        </a>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       <Pill tone={STAGE_TONE[stageValue] ?? "muted"}>{stageValue}</Pill>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      {party.employer ?? "—"}
+                      {party.employer ?? party.trade ?? "—"}
                     </TableCell>
                     <TableCell className="tabular text-right text-sm">
                       {income ? (

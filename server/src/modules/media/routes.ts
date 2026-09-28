@@ -4,6 +4,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { readAsUser } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
 import { loadOrgContext, requirePermission, type Permission } from "../../lib/access.js";
+import { forbidden } from "../../lib/errors.js";
 import { createUploadUrl, signPaths, type MediaKind } from "../../lib/storage.js";
 
 /**
@@ -22,6 +23,11 @@ import { createUploadUrl, signPaths, type MediaKind } from "../../lib/storage.js
  */
 
 const params = z.object({ organisationId: z.string().uuid() });
+
+const TENANT_UPLOAD_KINDS: ReadonlySet<MediaKind> = new Set<MediaKind>([
+  "work-order",
+  "inspection",
+]);
 
 const KIND_PERMISSION: Record<MediaKind, Permission> = {
   property: "property.edit",
@@ -72,6 +78,16 @@ export async function mediaRoutes(fastify: FastifyInstance): Promise<void> {
       // actually in this organisation, before the service role is used at all.
       await readAsUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
+        if (TENANT_UPLOAD_KINDS.has(kind) && context.roleKey === "tenant") {
+          requirePermission(context, "tenancy.view");
+          const { rows } = await client.query(
+            "select 1 from public.tenancies where status in ('active', 'expiring', 'pending_signature') limit 1",
+          );
+          if (rows.length === 0) {
+            throw forbidden("Only a tenant with a current home can upload here.");
+          }
+          return;
+        }
         requirePermission(context, KIND_PERMISSION[kind]);
       });
 

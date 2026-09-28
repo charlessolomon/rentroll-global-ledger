@@ -303,12 +303,22 @@ export interface TenancyCharge {
   daysLate: number;
 }
 
+export interface PendingPayment {
+  id: string;
+  tenancyId?: string;
+  amount: Money;
+  gateway?: string;
+  reference: string;
+  startedAt: string;
+}
+
 export function useTenancy(tenancyId: string | undefined) {
   const { session } = useSession();
   return useOrgQuery<{
     tenancy: Record<string, unknown>;
     charges: TenancyCharge[];
     payments: Array<Record<string, unknown>>;
+    pendingPayments: PendingPayment[];
     balances: Array<{
       currency: "NGN" | "USD";
       billed: string;
@@ -763,6 +773,19 @@ export interface PortalPayload {
   } | null;
   /** Currencies this agency can take online right now. Empty means none. */
   onlinePaymentCurrencies: Array<"NGN" | "USD">;
+  conditionReports: PortalConditionReport[];
+  pendingPayments: PendingPayment[];
+}
+
+export interface PortalConditionReport {
+  id: string;
+  kind: "move_in" | "move_out";
+  tenancyId: string;
+  dueOn: string | null;
+  submittedAt: string | null;
+  submittedVia: string | null;
+  photoCount: number;
+  status: SubmissionStatus;
 }
 
 export function usePortal() {
@@ -1014,6 +1037,13 @@ export interface ApplicationSummary {
   fee: Money | null;
   submittedOn: string | null;
   decidedOn: string | null;
+  decidedByName: string | null;
+  source: "public_form" | "email" | "staff";
+  backgroundCheck: {
+    status: BackgroundCheckStatus;
+    updatedAt: string | null;
+    updatedByName: string | null;
+  };
   currentStep: string | null;
   partyId: string;
   applicantName: string;
@@ -1031,6 +1061,9 @@ export interface ApplicationSummary {
   identityProvider: string | null;
   identityMatchedFields: string[];
 }
+
+export type BackgroundCheckStatus =
+  "not_started" | "in_progress" | "clear" | "concerns" | "not_required";
 
 export interface ApplicationDetail extends ApplicationSummary {
   decisionNote: string | null;
@@ -1106,6 +1139,8 @@ export interface WorkOrderDetail {
   reportedOn: string;
   closedAt: string | null;
   closeNote: string | null;
+  intakeChannel: WorkOrderIntake;
+  completedOn: string | null;
   cost: Money | null;
   propertyId: string;
   propertyName: string;
@@ -1120,6 +1155,21 @@ export interface WorkOrderDetail {
    * from them rather than typed in, and editing it by hand is refused.
    */
   expenseCount: number;
+}
+
+export type WorkOrderIntake = "tenant_app" | "phone" | "whatsapp" | "email" | "walk_in" | "staff";
+
+export interface WorkOrderCommunication {
+  id: string;
+  kind: "manual" | "notification";
+  channel: string;
+  direction: "outbound" | "inbound";
+  at: string;
+  summary: string;
+  byName: string | null;
+  state: string | null;
+  destination: string | null;
+  error: string | null;
 }
 
 export interface WorkOrderEvent {
@@ -1137,6 +1187,7 @@ export function useWorkOrder(workOrderId: string | undefined) {
   return useOrgQuery<{
     workOrder: WorkOrderDetail;
     events: WorkOrderEvent[];
+    communications: WorkOrderCommunication[];
   }>(
     opsKeys.workOrder(session?.organisationId ?? "", workOrderId ?? ""),
     (orgId) => `/v1/organisations/${orgId}/work-orders/${workOrderId}`,
@@ -1166,11 +1217,12 @@ export interface VendorRow {
   openJobs: number;
 }
 
-export function useVendors() {
+export function useVendors(enabled = true) {
   const { session } = useSession();
   return useOrgQuery<{ vendors: VendorRow[] }>(
     opsKeys.vendors(session?.organisationId ?? ""),
     (orgId) => `/v1/organisations/${orgId}/vendors`,
+    { enabled },
   );
 }
 
@@ -1204,6 +1256,7 @@ export function useWorkOrderStatus() {
       note?: string;
       photos?: string[];
       cost?: Money;
+      completedOn?: string;
     }
   >({
     mutationFn: ({ workOrderId, ...body }) =>
@@ -1601,6 +1654,7 @@ export interface SendMessageInput {
   aiDraftId?: string;
   aiDraftEdited?: boolean;
   attachmentPaths?: string[];
+  sms?: boolean;
 }
 
 export function useSendMessage() {
@@ -1608,7 +1662,11 @@ export function useSendMessage() {
   const queryClient = useQueryClient();
   const orgId = session?.organisationId;
 
-  return useMutation<{ id: string }, ApiError, SendMessageInput>({
+  return useMutation<
+    { id: string; copies?: { email: number; sms: number } },
+    ApiError,
+    SendMessageInput
+  >({
     mutationFn: ({ conversationId, ...body }) =>
       apiFetch(`/v1/organisations/${orgId}/conversations/${conversationId}/messages`, {
         method: "POST",
@@ -1637,6 +1695,7 @@ export interface StartConversationInput {
   body?: string;
   channel?: MessageChannel;
   aiDraftId?: string;
+  sms?: boolean;
 }
 
 export function useStartConversation() {
@@ -2121,6 +2180,20 @@ export interface InspectionRow {
   itemCount: number;
   answeredCount: number;
   failedCount: number;
+  submission: InspectionSubmission;
+}
+
+export type SubmissionStatus =
+  "not_applicable" | "awaiting" | "overdue" | "on_time" | "late" | "received";
+
+export interface InspectionSubmission {
+  dueOn: string | null;
+  formPath: string | null;
+  photoPaths: string[];
+  submittedAt: string | null;
+  submittedVia: "tenant_portal" | "whatsapp" | "email" | "in_person" | null;
+  status: SubmissionStatus;
+  recordedByName?: string | null;
 }
 
 export function useInspectionCatalogue() {
@@ -2146,6 +2219,7 @@ export function useInspections(
     tenancyId?: string;
     unitId?: string;
     status?: "open" | "completed" | "all";
+    kind?: string;
   } = {},
 ) {
   const { session } = useSession();
@@ -2155,6 +2229,7 @@ export function useInspections(
   if (filter.propertyId) query.set("propertyId", filter.propertyId);
   if (filter.tenancyId) query.set("tenancyId", filter.tenancyId);
   if (filter.unitId) query.set("unitId", filter.unitId);
+  if (filter.kind) query.set("kind", filter.kind);
   const suffix = `?${query.toString()}`;
 
   return useOrgQuery<{ inspections: InspectionRow[] }>(
@@ -3380,6 +3455,410 @@ export function useInviteMember() {
     mutationFn: (body) => apiFetch(`/v1/organisations/${orgId}/members`, { method: "POST", body }),
     onSuccess: () => {
       if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.members(orgId) });
+    },
+  });
+}
+
+export interface SalesContractSummary {
+  id: string;
+  reference: string;
+  status: "draft" | "reserved" | "exchanged" | "completed" | "cancelled";
+  propertyId: string;
+  propertyName: string;
+  unitId: string | null;
+  unitLabel: string | null;
+  buyer: { id: string; name: string; email: string | null };
+  price: Money;
+  contractDate: string;
+  completionTarget: string | null;
+  completedAt: string | null;
+  outstanding: string;
+  invoiced: string;
+  paid: string;
+}
+
+export function useSalesContracts(status?: string) {
+  return useOrgQuery<{ contracts: SalesContractSummary[] }>(
+    ["sales-contracts", status ?? "all"],
+    (orgId) =>
+      `/v1/organisations/${orgId}/sales-contracts${status && status !== "all" ? `?status=${status}` : ""}`,
+  );
+}
+
+export function useSalesContract(contractId: string) {
+  return useOrgQuery<{
+    contract: SalesContractSummary;
+    instalmentPlan: {
+      id: string;
+      deposit: Money;
+      instalmentCount: number;
+      frequency: string;
+      firstDueDate: string;
+      generatedAt: string | null;
+    } | null;
+    milestones: Array<{
+      id: string;
+      label: string;
+      sequence: number;
+      status: string;
+      dueDate: string | null;
+      completedAt: string | null;
+      chargeId: string | null;
+    }>;
+    charges: Array<{
+      id: string;
+      label: string;
+      kind: string;
+      amount: Money;
+      dueDate: string;
+      allocated: string;
+      outstanding: string;
+      writtenOff: boolean;
+    }>;
+  }>(
+    ["sales-contract", contractId],
+    (orgId) => `/v1/organisations/${orgId}/sales-contracts/${contractId}`,
+  );
+}
+
+export function useCreateInstalmentPlan(contractId: string) {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; chargesCreated: number },
+    ApiError,
+    { depositAmount: string; instalmentCount: number; frequency: string; firstDueDate: string }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/sales-contracts/${contractId}/instalment-plan`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: queryKeys.org(orgId) });
+      void queryClient.invalidateQueries({ queryKey: ["sales-contract", contractId] });
+      void queryClient.invalidateQueries({ queryKey: ["sales-contracts"] });
+    },
+  });
+}
+
+export function useUpdateMilestone(contractId: string) {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string; status: string }, ApiError, { id: string; status: string }>({
+    mutationFn: ({ id, status }) =>
+      apiFetch(`/v1/organisations/${orgId}/sales-contracts/${contractId}/milestones/${id}`, {
+        method: "PATCH",
+        body: { status },
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sales-contract", contractId] });
+    },
+  });
+}
+
+export interface CreateSalesContractInput {
+  propertyId: string;
+  unitId?: string;
+  buyerPartyId: string;
+  reference: string;
+  priceAmount: string;
+  contractDate: string;
+  completionTarget?: string;
+  notes?: string;
+}
+
+export function useCreateSalesContract() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, CreateSalesContractInput>({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/sales-contracts`, { method: "POST", body }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sales-contracts"] });
+    },
+  });
+}
+
+export interface RecordSalePaymentInput {
+  amount: string;
+  receivedOn: string;
+  method: "card" | "transfer" | "cash" | "ussd" | "pos" | "ach";
+  reference: string;
+  note?: string;
+}
+
+export function useRecordSalePayment(contractId: string) {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; allocated: number; unallocated: string },
+    ApiError,
+    RecordSalePaymentInput
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/sales-contracts/${contractId}/payments`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sales-contract", contractId] });
+      void queryClient.invalidateQueries({ queryKey: ["sales-contracts"] });
+    },
+  });
+}
+
+// --------------------------------------------------------------- review additions
+
+export function useSetBackgroundCheck() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; status: BackgroundCheckStatus; updatedAt: string },
+    ApiError,
+    { applicationId: string; status: BackgroundCheckStatus }
+  >({
+    mutationFn: ({ applicationId, status }) =>
+      apiFetch(`/v1/organisations/${orgId}/applications/${applicationId}/background-check`, {
+        method: "POST",
+        body: { status },
+      }),
+    onSuccess: () => {
+      if (orgId) {
+        void queryClient.invalidateQueries({ queryKey: ["org", orgId, "application"] });
+        void queryClient.invalidateQueries({ queryKey: ["org", orgId, "applications"] });
+      }
+    },
+  });
+}
+
+export interface CreateWorkOrderInput {
+  propertyId: string;
+  unitId?: string;
+  title: string;
+  description?: string;
+  category?: string;
+  urgency?: "low" | "normal" | "high" | "emergency";
+  vendorId?: string;
+  reportedByPartyId?: string;
+  photoPaths?: string[];
+  intakeChannel: Exclude<WorkOrderIntake, "tenant_app">;
+  reportedAt?: string;
+}
+
+export function useCreateWorkOrder() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string; reference: string }, ApiError, CreateWorkOrderInput>({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/work-orders`, { method: "POST", body }),
+    onSuccess: () => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "work-orders"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(orgId) });
+    },
+  });
+}
+
+export function useLogWorkOrderContact() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    {
+      workOrderId: string;
+      channel: "phone" | "whatsapp" | "sms" | "email" | "in_person";
+      direction: "outbound" | "inbound";
+      contactedAt: string;
+      summary: string;
+    }
+  >({
+    mutationFn: ({ workOrderId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/work-orders/${workOrderId}/contacts`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: (_result, variables) => {
+      if (orgId) {
+        void queryClient.invalidateQueries({
+          queryKey: opsKeys.workOrder(orgId, variables.workOrderId),
+        });
+      }
+    },
+  });
+}
+
+export function useSetWorkOrderCompletedOn() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; completedOn: string },
+    ApiError,
+    { workOrderId: string; completedOn: string }
+  >({
+    mutationFn: ({ workOrderId, completedOn }) =>
+      apiFetch(`/v1/organisations/${orgId}/work-orders/${workOrderId}/completed-on`, {
+        method: "POST",
+        body: { completedOn },
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: opsKeys.workOrder(orgId, variables.workOrderId),
+      });
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "work-orders"] });
+    },
+  });
+}
+
+export function useRecordInspectionSubmission() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; status: SubmissionStatus },
+    ApiError,
+    {
+      inspectionId: string;
+      formPath: string;
+      photoPaths: string[];
+      submittedVia: "whatsapp" | "email" | "in_person";
+      submittedOn: string;
+    }
+  >({
+    mutationFn: ({ inspectionId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/inspections/${inspectionId}/submission`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inspection"] });
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inspections"] });
+    },
+  });
+}
+
+export function useSubmitConditionReport() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; status: SubmissionStatus },
+    ApiError,
+    { inspectionId: string; formPath: string; photoPaths: string[] }
+  >({
+    mutationFn: ({ inspectionId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/portal/condition-reports/${inspectionId}`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "portal"] });
+    },
+  });
+}
+
+export interface InboundApplicationEmail {
+  id: string;
+  fromAddress: string;
+  fromName: string | null;
+  subject: string;
+  body: string;
+  attachmentPaths: string[];
+  receivedAt: string;
+  status: "new" | "converted" | "dismissed";
+  applicationId: string | null;
+  handledAt: string | null;
+  handledByName: string | null;
+}
+
+export function useInboundApplications(status: "new" | "converted" | "dismissed" | "all" = "new") {
+  const { session } = useSession();
+  return useOrgQuery<{ emails: InboundApplicationEmail[]; available: boolean }>(
+    ["org", session?.organisationId ?? "", "inbound-applications", status],
+    (orgId) => `/v1/organisations/${orgId}/inbound-applications?status=${status}`,
+  );
+}
+
+export function useConvertInboundApplication() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { applicationId: string },
+    ApiError,
+    { emailId: string; propertyId: string; unitId?: string; name: string; phone?: string }
+  >({
+    mutationFn: ({ emailId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/inbound-applications/${emailId}/convert`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inbound-applications"] });
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "applications"] });
+    },
+  });
+}
+
+export function useDismissInboundApplication() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ id: string }, ApiError, { emailId: string }>({
+    mutationFn: ({ emailId }) =>
+      apiFetch(`/v1/organisations/${orgId}/inbound-applications/${emailId}/dismiss`, {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      if (orgId) {
+        void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inbound-applications"] });
+      }
+    },
+  });
+}
+
+export function useInboundEmailSettings() {
+  const { session } = useSession();
+  return useOrgQuery<{ configured: boolean }>(
+    ["org", session?.organisationId ?? "", "inbound-email"],
+    (orgId) => `/v1/organisations/${orgId}/inbound-email`,
+  );
+}
+
+export function useRotateInboundEmail() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<{ webhookPath: string }, ApiError, void>({
+    mutationFn: () =>
+      apiFetch(`/v1/organisations/${orgId}/inbound-email/rotate`, { method: "POST" }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inbound-email"] });
     },
   });
 }

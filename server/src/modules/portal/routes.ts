@@ -4,7 +4,13 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { readAsUser, withElevated } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
 import { loadOrgContext } from "../../lib/access.js";
-import { notFound, forbidden } from "../../lib/errors.js";
+import { conflict, forbidden, notFound, unprocessable } from "../../lib/errors.js";
+import { assertInspectionPaths, submissionStatus } from "../../lib/condition-reports.js";
+
+function minorToDecimal(minor: string): string {
+  const digits = minor.padStart(3, "0");
+  return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
 
 /**
  * THE TENANT PORTAL.
@@ -43,6 +49,8 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
             payments: z.array(z.any()),
             balances: z.array(z.any()),
             workOrders: z.array(z.any()),
+            conditionReports: z.array(z.any()),
+            pendingPayments: z.array(z.any()),
             organisation: z.any(),
             /** Currencies this agency can actually collect online today. */
             onlinePaymentCurrencies: z.array(z.string()),
@@ -82,7 +90,7 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
         "A tenant needs to know whether online payment is available, and the credential rows are correctly unreadable to them. Only the derived currency leaves this call.",
       );
 
-      return readAsUser(contextFrom(request, organisationId), async (client) => {
+      const portal = await readAsUser(contextFrom(request, organisationId), async (client) => {
         await loadOrgContext(client, auth, organisationId);
 
         // RLS returns only tenancies this person is the tenant of. No WHERE
@@ -223,6 +231,148 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
           onlinePaymentCurrencies,
         };
       });
+
+      const tenancyIds = portal.tenancies.map((t) => t.id as string);
+      const extras = await withElevated(
+        contextFrom(request, organisationId),
+        async (client) => {
+          if (tenancyIds.length === 0) return { conditionReports: [], pendingPayments: [] };
+          const { rows: inspectionRows } = await client.query(
+            `
+            select i.id, i.kind, i.tenancy_id, i.submission_due_on::text as submission_due_on,
+                   i.submitted_at, i.submitted_via, i.completed_at,
+                   cardinality(i.submission_photo_paths) as photo_count
+              from public.inspections i
+             where i.organisation_id = $1
+               and i.tenancy_id = any($2::uuid[])
+               and i.kind in ('move_in', 'move_out')
+             order by i.created_at desc
+            `,
+            [organisationId, tenancyIds],
+          );
+          const { rows: intentRows } = await client.query(
+            `
+            select pi.id, pi.tenancy_id, pi.amount_minor::text as amount_minor, pi.currency,
+                   pi.created_at, pi.reference
+              from public.payment_intents pi
+             where pi.organisation_id = $1
+               and pi.tenancy_id = any($2::uuid[])
+               and pi.state = 'created'
+               and pi.created_at > now() - interval '7 days'
+             order by pi.created_at desc
+            `,
+            [organisationId, tenancyIds],
+          );
+          return {
+            conditionReports: inspectionRows.map((row) => ({
+              id: row.id,
+              kind: row.kind,
+              tenancyId: row.tenancy_id,
+              dueOn: row.submission_due_on,
+              submittedAt: row.submitted_at ? new Date(row.submitted_at).toISOString() : null,
+              submittedVia: row.submitted_via,
+              photoCount: row.photo_count,
+              status: submissionStatus({
+                kind: row.kind,
+                dueOn: row.submission_due_on,
+                submittedAt: row.submitted_at,
+              }),
+            })),
+            pendingPayments: intentRows.map((row) => ({
+              id: row.id,
+              tenancyId: row.tenancy_id,
+              amount: { amount: minorToDecimal(row.amount_minor), currency: row.currency },
+              startedAt: new Date(row.created_at).toISOString(),
+              reference: row.reference,
+            })),
+          };
+        },
+        "Inspections and payment intents are staff-only under RLS. The tenancy ids come from " +
+          "the caller's own RLS-filtered read above, and only the tenant's own submission " +
+          "status and unconfirmed online payments leave this call.",
+      );
+
+      return { ...portal, ...extras };
+    },
+  );
+
+  app.post(
+    "/organisations/:organisationId/portal/condition-reports/:inspectionId",
+    {
+      schema: {
+        params: params.extend({ inspectionId: z.string().uuid() }),
+        body: z.object({
+          formPath: z.string().min(1).max(400),
+          photoPaths: z.array(z.string().min(1).max(400)).min(1).max(20),
+        }),
+        response: { 200: z.object({ id: z.string().uuid(), status: z.string() }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, inspectionId } = request.params;
+      const body = request.body;
+
+      assertInspectionPaths(organisationId, body.formPath, body.photoPaths);
+
+      const tenancyIds = await readAsUser(contextFrom(request, organisationId), async (client) => {
+        await loadOrgContext(client, auth, organisationId);
+        const { rows } = await client.query<{ id: string }>("select id from public.tenancies");
+        return rows.map((row) => row.id);
+      });
+      if (tenancyIds.length === 0) throw notFound("Condition report");
+
+      return withElevated(
+        contextFrom(request, organisationId),
+        async (client) => {
+          const { rows } = await client.query<{
+            kind: string;
+            submission_due_on: string | null;
+            submitted_at: string | null;
+            completed_at: string | null;
+          }>(
+            `
+            select kind, submission_due_on::text as submission_due_on, submitted_at, completed_at
+              from public.inspections
+             where id = $1 and organisation_id = $2 and tenancy_id = any($3::uuid[])
+               and kind in ('move_in', 'move_out')
+             for update
+            `,
+            [inspectionId, organisationId, tenancyIds],
+          );
+          const current = rows[0];
+          if (!current) throw notFound("Condition report");
+          if (current.submitted_at || current.completed_at) {
+            throw conflict("This condition report has already been received.");
+          }
+
+          const { rows: updated } = await client.query<{ submitted_at: string }>(
+            `
+            update public.inspections
+               set condition_form_path = $2,
+                   submission_photo_paths = $3,
+                   submitted_at = now(),
+                   submitted_via = 'tenant_portal',
+                   submission_recorded_by = null
+             where id = $1
+            returning submitted_at
+            `,
+            [inspectionId, body.formPath, body.photoPaths],
+          );
+
+          return {
+            id: inspectionId,
+            status: submissionStatus({
+              kind: current.kind,
+              dueOn: current.submission_due_on,
+              submittedAt: updated[0]?.submitted_at ?? new Date(),
+            }),
+          };
+        },
+        "A tenant holds no inspection.record permission. The inspection is matched against " +
+          "tenancy ids read as the caller under RLS, and the body contributes only upload paths " +
+          "already confined to this organisation's inspection prefix.",
+      );
     },
   );
 
@@ -259,6 +409,13 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
       const auth = await fastify.requireAuth(request);
       const { organisationId } = request.params;
       const body = request.body;
+
+      const foreignPhoto = body.photos.find(
+        (path) => !path.startsWith(`${organisationId}/work-order/`) || path.includes(".."),
+      );
+      if (foreignPhoto) {
+        throw unprocessable("Photos must be uploaded through this app before reporting.");
+      }
 
       // Step one, as the caller: does this tenancy exist FOR THEM?
       const tenancy = await readAsUser(contextFrom(request, organisationId), async (client) => {
@@ -301,8 +458,9 @@ export async function portalRoutes(fastify: FastifyInstance): Promise<void> {
             `
             insert into public.work_orders
               (organisation_id, property_id, unit_id, reference, title, description,
-               category, urgency, status, reported_by_party_id)
-            values ($1, $2, $3, $4, $5, $6, $7, $8::public.work_order_urgency, 'open', $9)
+               category, urgency, status, reported_by_party_id, intake_channel)
+            values ($1, $2, $3, $4, $5, $6, $7, $8::public.work_order_urgency, 'open', $9,
+                    'tenant_app')
             returning id, reference
             `,
             [

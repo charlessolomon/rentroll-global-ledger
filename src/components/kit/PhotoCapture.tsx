@@ -31,6 +31,7 @@ export function PhotoCapture({
   label = "Add photographs",
   className,
   disabled = false,
+  camera = true,
 }: {
   kind: UploadKind;
   /** Stored paths, not URLs. */
@@ -40,6 +41,7 @@ export function PhotoCapture({
   label?: string;
   className?: string;
   disabled?: boolean;
+  camera?: boolean;
 }) {
   const { session } = useSession();
   const organisationId = session?.organisationId;
@@ -105,7 +107,7 @@ export function PhotoCapture({
         ref={inputRef}
         type="file"
         accept="image/jpeg,image/png,image/webp,image/heic"
-        capture="environment"
+        capture={camera ? "environment" : undefined}
         multiple
         className="sr-only"
         disabled={disabled || busy || remaining <= 0}

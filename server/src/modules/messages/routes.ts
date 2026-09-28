@@ -5,6 +5,9 @@ import { readAsUser, withUser, type Queryable } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
 import { loadOrgContext, requirePermission, requireVisibility } from "../../lib/access.js";
 import { badRequest, notFound, unprocessable } from "../../lib/errors.js";
+import { dispatchNow } from "../../lib/outbox.js";
+import { env } from "../../env.js";
+import { randomUUID } from "node:crypto";
 
 /**
  * MESSAGING — one thread model, five audiences.
@@ -314,6 +317,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
             body: z.string().min(1).max(8000).optional(),
             channel: z.enum(["in_app", "email", "sms", "whatsapp"]).default("in_app"),
             aiDraftId: z.string().uuid().optional(),
+            sms: z.boolean().default(false),
           })
           .refine(
             (value) =>
@@ -332,7 +336,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId } = request.params;
       const input = request.body;
 
-      return withUser(contextFrom(request, organisationId), async (client) => {
+      const result = await withUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "message.send");
 
@@ -408,8 +412,9 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
           );
         }
 
+        let queued: string[] = [];
         if (input.body) {
-          await postMessage(client, {
+          const messageId = await postMessage(client, {
             organisationId,
             conversationId: conversation.id,
             body: input.body,
@@ -419,10 +424,23 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
             aiDraftId: input.aiDraftId ?? null,
             attachmentPaths: [],
           });
+          if (context.userClass === "INTERNAL") {
+            queued = await queueStaffReplyCopies(client, {
+              organisationId,
+              conversationId: conversation.id,
+              messageId,
+              body: input.body,
+              authorUserId: auth.id,
+              sms: input.sms || input.channel === "sms",
+            });
+          }
         }
 
-        return { id: conversation.id };
+        return { response: { id: conversation.id }, queued };
       });
+
+      dispatchNow(result.queued, request.log);
+      return result.response;
     },
   );
 
@@ -441,8 +459,14 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
           /** Whether the agent changed the draft before sending it. */
           aiDraftEdited: z.boolean().optional(),
           attachmentPaths: z.array(z.string().max(400)).max(10).optional(),
+          sms: z.boolean().default(false),
         }),
-        response: { 200: z.object({ id: z.string().uuid() }) },
+        response: {
+          200: z.object({
+            id: z.string().uuid(),
+            copies: z.object({ email: z.number().int(), sms: z.number().int() }),
+          }),
+        },
       },
     },
     async (request) => {
@@ -450,7 +474,7 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
       const { organisationId, conversationId } = request.params;
       const input = request.body;
 
-      return withUser(contextFrom(request, organisationId), async (client) => {
+      const result = await withUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "message.send");
 
@@ -511,22 +535,32 @@ export async function messageRoutes(fastify: FastifyInstance): Promise<void> {
           [conversationId, asParty ? null : auth.id, asParty ? partyId : null],
         );
 
-        // A copy on a real channel goes through the outbox, in this same
-        // transaction, so a rolled-back reply cannot already have been sent.
-        if (input.channel !== "in_app") {
-          await queueChannelCopy(client, {
-            organisationId,
-            conversationId,
-            messageId,
-            channel: input.channel,
-            body: input.body,
-            excludeUserId: asParty ? null : auth.id,
-            excludePartyId: asParty ? partyId : null,
-          });
-        }
+        const queued = asParty
+          ? []
+          : await queueStaffReplyCopies(client, {
+              organisationId,
+              conversationId,
+              messageId,
+              body: input.body,
+              authorUserId: auth.id,
+              sms: input.sms || input.channel === "sms",
+            });
 
-        return { id: messageId };
+        const { rows: copyRows } = await client.query<{ channel: string; count: number }>(
+          `select channel::text as channel, count(*)::int as count
+             from public.notifications where id = any($1::uuid[]) group by channel`,
+          [queued],
+        );
+        const copies = {
+          email: copyRows.find((row) => row.channel === "email")?.count ?? 0,
+          sms: copyRows.find((row) => row.channel === "sms")?.count ?? 0,
+        };
+
+        return { response: { id: messageId, copies }, queued };
       });
+
+      dispatchNow(result.queued, request.log);
+      return result.response;
     },
   );
 
@@ -826,68 +860,94 @@ async function impliedParticipants(
  * constraint on `notifications` is keyed by subject id, and the message id is
  * unique per message, so a retried request cannot double-send.
  */
-async function queueChannelCopy(
+async function queueStaffReplyCopies(
   client: Queryable,
   input: {
     organisationId: string;
     conversationId: string;
     messageId: string;
-    channel: "email" | "sms" | "whatsapp";
     body: string;
-    excludeUserId: string | null;
-    excludePartyId: string | null;
+    authorUserId: string;
+    sms: boolean;
   },
-): Promise<void> {
+): Promise<string[]> {
   const { rows } = await client.query<{
-    party_id: string | null;
-    user_id: string | null;
-    destination: string | null;
+    party_id: string;
+    email: string | null;
+    phone: string | null;
     subject: string;
+    organisation_name: string;
+    author_name: string | null;
   }>(
     `
-    select cp.party_id, cp.user_id,
-           case when $2 = 'email'
-                then coalesce(usr.email::text, pty.email::text)
-                else pty.phone
-           end as destination,
-           c.subject
+    select cp.party_id, pty.email::text as email, pty.phone, c.subject,
+           o.name as organisation_name, au.name as author_name
     from public.conversation_participants cp
     join public.conversations c on c.id = cp.conversation_id
-    left join public.users usr   on usr.id = cp.user_id
-    left join public.parties pty on pty.id = cp.party_id
+    join public.organisations o on o.id = c.organisation_id
+    join public.parties pty on pty.id = cp.party_id
+    left join public.users au on au.id = $2
     where cp.conversation_id = $1
+      and cp.party_id is not null
       and not cp.muted
-      and (cp.user_id is distinct from $3::uuid)
-      and (cp.party_id is distinct from $4::uuid)
     `,
-    [input.conversationId, input.channel, input.excludeUserId, input.excludePartyId],
+    [input.conversationId, input.authorUserId],
   );
 
-  for (const recipient of rows) {
-    // A participant with no address on that channel is skipped rather than
-    // queued to fail. The thread still holds the message; only the copy is
-    // absent, and the worker's failure log should mean something.
-    if (!recipient.destination) continue;
+  const ids: string[] = [];
+  const replyHint = env.PAYMENT_RETURN_URL
+    ? `\n\nReply by signing in: ${new URL(env.PAYMENT_RETURN_URL).origin}/app`
+    : "\n\nSign in to your portal to reply.";
 
-    await client.query(
-      `
-      insert into public.notifications
-        (organisation_id, alert_key, channel, subject_type, subject_id,
-         party_id, user_id, destination, rendered_subject, rendered_body)
-      values ($1, 'message_received', $2::public.notification_channel, 'Message', $3,
-              $4, $5, $6, $7, $8)
-      on conflict (alert_key, subject_type, subject_id, channel, destination) do nothing
-      `,
-      [
-        input.organisationId,
-        input.channel,
-        input.messageId,
-        recipient.party_id,
-        recipient.user_id,
-        recipient.destination,
-        recipient.subject,
-        input.body,
-      ],
-    );
+  for (const recipient of rows) {
+    const targets: Array<{
+      channel: "email" | "sms";
+      destination: string;
+      subject: string | null;
+      body: string;
+    }> = [];
+    if (recipient.email) {
+      targets.push({
+        channel: "email",
+        destination: recipient.email,
+        subject: `${recipient.organisation_name}: ${recipient.subject}`,
+        body: `${recipient.author_name ? `${recipient.author_name} wrote:\n\n` : ""}${input.body}${replyHint}`,
+      });
+    }
+    if (input.sms && recipient.phone) {
+      targets.push({
+        channel: "sms",
+        destination: recipient.phone,
+        subject: null,
+        body: `${recipient.organisation_name}: ${input.body}`.slice(0, 1500),
+      });
+    }
+
+    for (const target of targets) {
+      const id = randomUUID();
+      const { rowCount } = await client.query(
+        `
+        insert into public.notifications
+          (id, organisation_id, alert_key, channel, subject_type, subject_id,
+           party_id, destination, rendered_subject, rendered_body)
+        values ($1, $2, 'message_received', $3::public.notification_channel, 'Message', $4,
+                $5, $6, $7, $8)
+        on conflict (alert_key, subject_type, subject_id, channel, destination) do nothing
+        `,
+        [
+          id,
+          input.organisationId,
+          target.channel,
+          input.messageId,
+          recipient.party_id,
+          target.destination,
+          target.subject,
+          target.body,
+        ],
+      );
+      if (rowCount) ids.push(id);
+    }
   }
+
+  return ids;
 }

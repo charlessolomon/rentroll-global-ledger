@@ -94,6 +94,9 @@ export const pool = new pg.Pool({
   // TLS negotiation and Supavisor's own upstream connect are all in this
   // budget, and a transient blip should not present as a hard failure.
   connectionTimeoutMillis: 30_000,
+  query_timeout: env.DATABASE_STATEMENT_TIMEOUT_MS + 5_000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
   allowExitOnIdle: false,
   application_name: "rentroll-api",
   ssl: sslOptions(),
@@ -238,6 +241,7 @@ export async function withUser<T>(
   fn: (client: Queryable) => Promise<T>,
 ): Promise<T> {
   const client = await checkout();
+  let unusable = false;
   try {
     await beginTransaction(client, false);
     await applyContext(client, context);
@@ -252,6 +256,7 @@ export async function withUser<T>(
       await client.query("rollback");
     } catch {
       // The connection is already unusable; the release below discards it.
+      unusable = true;
     }
     throw translatePgError(error);
   } finally {
@@ -262,11 +267,12 @@ export async function withUser<T>(
       await client.query("reset role");
     } catch {
       /* connection is being discarded anyway */
+      unusable = true;
     }
     // Ours comes off before the pool re-attaches its idle listener, or a
     // long-lived client accumulates one handler per checkout.
     client.removeAllListeners("error");
-    client.release();
+    client.release(unusable);
   }
 }
 
@@ -287,6 +293,7 @@ export async function withElevated<T>(
   }
 
   const client = await checkout();
+  let unusable = false;
   try {
     await beginTransaction(client, false);
     await applyContext(client, context);
@@ -300,13 +307,14 @@ export async function withElevated<T>(
       await client.query("rollback");
     } catch {
       /* discarded below */
+      unusable = true;
     }
     throw translatePgError(error);
   } finally {
     // Ours comes off before the pool re-attaches its idle listener, or a
     // long-lived client accumulates one handler per checkout.
     client.removeAllListeners("error");
-    client.release();
+    client.release(unusable);
   }
 }
 
@@ -317,6 +325,7 @@ export async function readAsUser<T>(
   fn: (client: Queryable) => Promise<T>,
 ): Promise<T> {
   const client = await checkout();
+  let unusable = false;
   try {
     await beginTransaction(client, true);
     await applyContext(client, context);
@@ -331,6 +340,7 @@ export async function readAsUser<T>(
       await client.query("rollback");
     } catch {
       /* discarded below */
+      unusable = true;
     }
     throw translatePgError(error);
   } finally {
@@ -338,11 +348,12 @@ export async function readAsUser<T>(
       await client.query("reset role");
     } catch {
       /* discarded */
+      unusable = true;
     }
     // Ours comes off before the pool re-attaches its idle listener, or a
     // long-lived client accumulates one handler per checkout.
     client.removeAllListeners("error");
-    client.release();
+    client.release(unusable);
   }
 }
 

@@ -39,6 +39,9 @@ import { accountingRoutes } from "./modules/accounting/routes.js";
 import { importRoutes } from "./modules/import/routes.js";
 import { privacyRoutes } from "./modules/privacy/routes.js";
 import { paymentRoutes, paymentWebhookRoutes } from "./modules/payments/routes.js";
+import { salesRoutes } from "./modules/sales/routes.js";
+import { intakeRoutes } from "./modules/intake/routes.js";
+import { datesToIso } from "./lib/serialise-dates.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -185,6 +188,8 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   await app.register(errorHandlerPlugin);
 
+  app.addHook("preSerialization", async (_request, _reply, payload) => datesToIso(payload));
+
   // ------------------------------------------------------------- routes
 
   await app.register(healthRoutes, { prefix: "/health" });
@@ -213,6 +218,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(importRoutes, { prefix: "/v1" });
   await app.register(privacyRoutes, { prefix: "/v1" });
   await app.register(paymentRoutes, { prefix: "/v1" });
+  await app.register(salesRoutes, { prefix: "/v1" });
+  await app.register(intakeRoutes, { prefix: "/v1" });
 
   // Registered WITHOUT the /v1 prefix and as its own plugin: it overrides the
   // JSON parser to keep the raw body for signature verification, and that

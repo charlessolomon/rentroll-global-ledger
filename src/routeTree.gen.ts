@@ -27,6 +27,7 @@ import { Route as AppOwnerRouteImport } from './routes/app.owner'
 import { Route as AppPeopleRouteImport } from './routes/app.people'
 import { Route as AppPortalRouteImport } from './routes/app.portal'
 import { Route as AppPropertiesRouteImport } from './routes/app.properties'
+import { Route as AppSalesRouteImport } from './routes/app.sales'
 import { Route as AppSettingsRouteImport } from './routes/app.settings'
 import { Route as AppTenanciesRouteImport } from './routes/app.tenancies'
 import { Route as ApplySlugRouteImport } from './routes/apply.$slug'
@@ -133,6 +134,11 @@ const AppPortalRoute = AppPortalRouteImport.update({
 const AppPropertiesRoute = AppPropertiesRouteImport.update({
   id: '/properties',
   path: '/properties',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSalesRoute = AppSalesRouteImport.update({
+  id: '/sales',
+  path: '/sales',
   getParentRoute: () => AppRoute,
 } as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
@@ -243,6 +249,7 @@ export interface FileRoutesByFullPath {
   '/app/people': typeof AppPeopleRoute
   '/app/portal': typeof AppPortalRoute
   '/app/properties': typeof AppPropertiesRouteWithChildren
+  '/app/sales': typeof AppSalesRoute
   '/app/settings': typeof AppSettingsRoute
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/apply/$slug': typeof ApplySlugRoute
@@ -274,6 +281,7 @@ export interface FileRoutesByTo {
   '/app/owner': typeof AppOwnerRoute
   '/app/people': typeof AppPeopleRoute
   '/app/portal': typeof AppPortalRoute
+  '/app/sales': typeof AppSalesRoute
   '/app/settings': typeof AppSettingsRoute
   '/apply/$slug': typeof ApplySlugRoute
   '/app': typeof AppIndexRoute
@@ -311,6 +319,7 @@ export interface FileRoutesById {
   '/app/people': typeof AppPeopleRoute
   '/app/portal': typeof AppPortalRoute
   '/app/properties': typeof AppPropertiesRouteWithChildren
+  '/app/sales': typeof AppSalesRoute
   '/app/settings': typeof AppSettingsRoute
   '/app/tenancies': typeof AppTenanciesRouteWithChildren
   '/apply/$slug': typeof ApplySlugRoute
@@ -350,6 +359,7 @@ export interface FileRouteTypes {
     | '/app/people'
     | '/app/portal'
     | '/app/properties'
+    | '/app/sales'
     | '/app/settings'
     | '/app/tenancies'
     | '/apply/$slug'
@@ -381,6 +391,7 @@ export interface FileRouteTypes {
     | '/app/owner'
     | '/app/people'
     | '/app/portal'
+    | '/app/sales'
     | '/app/settings'
     | '/apply/$slug'
     | '/app'
@@ -417,6 +428,7 @@ export interface FileRouteTypes {
     | '/app/people'
     | '/app/portal'
     | '/app/properties'
+    | '/app/sales'
     | '/app/settings'
     | '/app/tenancies'
     | '/apply/$slug'
@@ -571,6 +583,13 @@ declare module '@tanstack/react-router' {
       path: '/properties'
       fullPath: '/app/properties'
       preLoaderRoute: typeof AppPropertiesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/sales': {
+      id: '/app/sales'
+      path: '/sales'
+      fullPath: '/app/sales'
+      preLoaderRoute: typeof AppSalesRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/settings': {
@@ -797,6 +816,7 @@ interface AppRouteChildren {
   AppPeopleRoute: typeof AppPeopleRoute
   AppPortalRoute: typeof AppPortalRoute
   AppPropertiesRoute: typeof AppPropertiesRouteWithChildren
+  AppSalesRoute: typeof AppSalesRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppTenanciesRoute: typeof AppTenanciesRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
@@ -816,6 +836,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppPeopleRoute: AppPeopleRoute,
   AppPortalRoute: AppPortalRoute,
   AppPropertiesRoute: AppPropertiesRouteWithChildren,
+  AppSalesRoute: AppSalesRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppTenanciesRoute: AppTenanciesRouteWithChildren,
   AppIndexRoute: AppIndexRoute,

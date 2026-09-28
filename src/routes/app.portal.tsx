@@ -9,6 +9,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { ConditionReportCard } from "@/components/inspections/ConditionReportCard";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
 import { Receipt as ReceiptCard } from "@/components/kit/Receipt";
@@ -85,6 +86,8 @@ function TenantPortal() {
   const payments = data?.payments ?? [];
   const balances = data?.balances ?? [];
   const workOrders = data?.workOrders ?? [];
+  const conditionReports = data?.conditionReports ?? [];
+  const pendingPayments = data?.pendingPayments ?? [];
   const organisation = data?.organisation;
 
   const { jurisdiction } = useJurisdiction(tenancy?.jurisdictionCode);
@@ -185,6 +188,8 @@ function TenantPortal() {
               </p>
             </section>
 
+            <ConditionReportCard reports={conditionReports} dateFormat={dateFormat} />
+
             <div className="grid gap-4 sm:grid-cols-2">
               <StatTile
                 label="Your rent"
@@ -235,6 +240,25 @@ function TenantPortal() {
                 title="Your receipts"
                 description="Every payment you have made, and what it covered"
               />
+              {pendingPayments.length > 0 ? (
+                <ul className="mb-3 space-y-2">
+                  {pendingPayments.map((pending) => (
+                    <li
+                      key={pending.id}
+                      className="flex items-center justify-between gap-3 rounded-md bg-due-soft px-3 py-2.5 text-sm"
+                    >
+                      <span>
+                        <span className="font-medium">Pending</span> — started{" "}
+                        {formatDate(pending.startedAt.slice(0, 10), dateFormat)}, waiting for your
+                        bank to confirm
+                      </span>
+                      <span className="tabular shrink-0">
+                        {formatDecimal(pending.amount.amount, pending.amount.currency)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               {payments.length === 0 ? (
                 <EmptyState
                   icon={<Receipt className="h-6 w-6" />}

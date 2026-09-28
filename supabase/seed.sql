@@ -35,9 +35,12 @@ begin;
 -- then failed on payment_intents_tenancy_id_fkey. Running the documented tests
 -- broke the documented reset.
 delete from public.payment_intents       where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
+delete from public.expenses                 where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
+delete from public.owner_statements         where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.allocations           where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.payments              where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.charges               where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
+delete from public.sales_contracts          where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.compliance_tasks      where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.tenancy_registrations where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
 delete from public.tenancies             where organisation_id in ('d0000000-0000-4000-8000-00000000000a','d0000000-0000-4000-8000-00000000000b');
@@ -510,6 +513,93 @@ insert into public.compliance_tasks (organisation_id, jurisdiction_code, tenancy
   ('d0000000-0000-4000-8000-00000000000a','NG-LA','c2000000-0000-4000-8000-000000000001','stamp_duty','Stamp duty paid','stamp_duty','done','2025-11-29'),
   ('d0000000-0000-4000-8000-00000000000a','NG-LA','c2000000-0000-4000-8000-000000000002','stamp_duty','Stamp duty paid','stamp_duty','not_started','2026-02-27'),
   ('d0000000-0000-4000-8000-00000000000a','NG-LA','c2000000-0000-4000-8000-000000000002','lasrera_registration','LASRERA registration submitted',null,'in_progress','2026-02-17');
+
+insert into public.sales_contracts
+  (id, organisation_id, property_id, unit_id, buyer_party_id, reference, status,
+   price_amount, price_currency, contract_date, completion_target)
+values
+  ('a5000000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-00000000000a',
+   'f0000000-0000-4000-8000-000000000002', null,
+   'b2000000-0000-4000-8000-000000000001',
+   'ASH-OFP-2026-001','exchanged',
+   145000000, 'NGN', current_date - interval '120 days', current_date + interval '240 days');
+
+insert into public.instalment_plans
+  (id, organisation_id, sales_contract_id, deposit_amount, instalment_count,
+   frequency, first_due_date, generated_at)
+values
+  ('a5100000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001', 29000000, 8, 'quarterly',
+   current_date - interval '120 days', now());
+
+insert into public.charges
+  (id, organisation_id, sales_contract_id, kind, label, amount, currency, due_date)
+values
+  ('a5200000-0000-4000-8000-000000000000','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','deposit','Deposit',
+   29000000,'NGN', current_date - interval '120 days'),
+  ('a5200000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','other','Instalment 1 of 8',
+   14500000,'NGN', current_date - interval '120 days'),
+  ('a5200000-0000-4000-8000-000000000002','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','other','Instalment 2 of 8',
+   14500000,'NGN', current_date - interval '30 days'),
+  ('a5200000-0000-4000-8000-000000000003','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','other','Instalment 3 of 8',
+   14500000,'NGN', current_date + interval '60 days'),
+  ('a5200000-0000-4000-8000-000000000004','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','other','Instalment 4 of 8',
+   14500000,'NGN', current_date + interval '150 days'),
+  ('a5200000-0000-4000-8000-000000000005','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','other','Instalment 5 of 8',
+   14500000,'NGN', current_date + interval '240 days'),
+  ('a5200000-0000-4000-8000-000000000006','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','other','Instalment 6 of 8',
+   14500000,'NGN', current_date + interval '330 days'),
+  ('a5200000-0000-4000-8000-000000000007','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','other','Instalment 7 of 8',
+   14500000,'NGN', current_date + interval '420 days'),
+  ('a5200000-0000-4000-8000-000000000008','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','other','Instalment 8 of 8',
+   14500000,'NGN', current_date + interval '510 days');
+
+insert into public.sale_milestones
+  (id, organisation_id, sales_contract_id, label, sequence, status, due_date, completed_at, charge_id)
+values
+  ('a5300000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','Foundation complete',0,'verified',
+   current_date - interval '90 days', current_date - interval '95 days',
+   'a5200000-0000-4000-8000-000000000001'),
+  ('a5300000-0000-4000-8000-000000000002','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','Frame and roofing',1,'complete',
+   current_date - interval '20 days', current_date - interval '18 days',
+   'a5200000-0000-4000-8000-000000000002'),
+  ('a5300000-0000-4000-8000-000000000003','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','Mechanical and electrical first fix',2,'in_progress',
+   current_date + interval '60 days', null,
+   'a5200000-0000-4000-8000-000000000003'),
+  ('a5300000-0000-4000-8000-000000000004','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','Finishes and snagging',3,'pending',
+   current_date + interval '180 days', null, null),
+  ('a5300000-0000-4000-8000-000000000005','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001','Handover and Governor''s Consent',4,'pending',
+   current_date + interval '240 days', null, null);
+
+insert into public.payments
+  (id, organisation_id, sales_contract_id, party_id, amount, currency, method, reference, received_on)
+values
+  ('a5400000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-00000000000a',
+   'a5000000-0000-4000-8000-000000000001',
+   'b2000000-0000-4000-8000-000000000001', 43500000, 'NGN', 'transfer',
+   'ASH-OFP-DEP-001', current_date - interval '118 days');
+
+insert into public.allocations (organisation_id, payment_id, charge_id, amount)
+values
+  ('d0000000-0000-4000-8000-00000000000a','a5400000-0000-4000-8000-000000000001',
+   'a5200000-0000-4000-8000-000000000000', 29000000),
+  ('d0000000-0000-4000-8000-00000000000a','a5400000-0000-4000-8000-000000000001',
+   'a5200000-0000-4000-8000-000000000001', 14500000);
+
 
 commit;
 

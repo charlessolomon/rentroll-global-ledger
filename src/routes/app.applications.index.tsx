@@ -1,9 +1,11 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
 import { BadgeCheck, ClipboardList, ShieldAlert } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { EmptyState } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
+import { DensityToggle, SortableHead } from "@/components/kit/TableTools";
+import { useRowNavigation, useTableDensity, useTableSort } from "@/lib/table-tools";
 import {
   Select,
   SelectContent,
@@ -23,6 +25,9 @@ import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
 import { useApplications } from "@/lib/queries";
 import { formatDate } from "@/lib/portfolio";
 import { formatDecimal } from "@/lib/money";
+import type { BackgroundCheckStatus } from "@/lib/queries";
+import { BackgroundCheckPill } from "@/components/applications/BackgroundCheck";
+import { InboundApplications } from "@/components/applications/InboundApplications";
 
 export const Route = createFileRoute("/app/applications/")({
   head: () => ({
@@ -56,6 +61,42 @@ function ApplicationsPage() {
 
   const applications = data?.applications ?? [];
 
+  const num = (value: unknown) =>
+    value && typeof value === "object" && "amount" in value
+      ? Number((value as { amount: string }).amount)
+      : null;
+
+  const sortAccessors = useMemo(
+    () => ({
+      applicant: (a: Record<string, unknown>) => String(a["applicantName"] ?? ""),
+      applyingFor: (a: Record<string, unknown>) => String(a["propertyName"] ?? ""),
+      income: (a: Record<string, unknown>) => num(a["monthlyIncome"]),
+      identity: (a: Record<string, unknown>) => String(a["identityOutcome"] ?? ""),
+      fee: (a: Record<string, unknown>) => num(a["fee"]),
+      submitted: (a: Record<string, unknown>) => String(a["submittedOn"] ?? ""),
+      background: (a: Record<string, unknown>) =>
+        String((a["backgroundCheck"] as { status?: string } | undefined)?.status ?? ""),
+      status: (a: Record<string, unknown>) => String(a["status"] ?? ""),
+      decided: (a: Record<string, unknown>) => String(a["decidedOn"] ?? ""),
+    }),
+    [],
+  );
+
+  const { sorted, sort, toggle } = useTableSort(
+    applications as Record<string, unknown>[],
+    sortAccessors,
+  );
+  const { density, setDensity, rowClass } = useTableDensity("applications");
+  const navigate = useNavigate();
+  const { containerProps, rowProps } = useRowNavigation({
+    rows: sorted,
+    onOpen: (a) =>
+      void navigate({
+        to: "/app/applications/$applicationId",
+        params: { applicationId: String(a["id"]) },
+      }),
+  });
+
   return (
     <AppShell
       title="Applications"
@@ -77,6 +118,7 @@ function ApplicationsPage() {
         </Select>
       }
     >
+      <InboundApplications />
       <QueryState
         isLoading={isLoading}
         error={error}
@@ -91,21 +133,48 @@ function ApplicationsPage() {
           />
         }
       >
-        <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-plate">
-          <Table>
+        <div className="mb-2 flex justify-end">
+          <DensityToggle density={density} onChange={setDensity} />
+        </div>
+
+        <div
+          className="overflow-x-auto rounded-xl border border-border bg-card shadow-plate"
+          {...containerProps}
+        >
+          <Table className={rowClass}>
             <TableHeader>
               <TableRow>
-                <TableHead>Applicant</TableHead>
-                <TableHead>Applying for</TableHead>
-                <TableHead>Income</TableHead>
-                <TableHead>Identity</TableHead>
-                <TableHead>Fee</TableHead>
-                <TableHead>Submitted</TableHead>
-                <TableHead>Status</TableHead>
+                <SortableHead sortKey="applicant" sort={sort} onToggle={toggle}>
+                  Applicant
+                </SortableHead>
+                <SortableHead sortKey="applyingFor" sort={sort} onToggle={toggle}>
+                  Applying for
+                </SortableHead>
+                <SortableHead sortKey="income" sort={sort} onToggle={toggle}>
+                  Income
+                </SortableHead>
+                <SortableHead sortKey="identity" sort={sort} onToggle={toggle}>
+                  Identity
+                </SortableHead>
+                <SortableHead sortKey="fee" sort={sort} onToggle={toggle}>
+                  Fee
+                </SortableHead>
+                <SortableHead sortKey="submitted" sort={sort} onToggle={toggle}>
+                  Submitted
+                </SortableHead>
+                <SortableHead sortKey="background" sort={sort} onToggle={toggle}>
+                  Background check
+                </SortableHead>
+                <SortableHead sortKey="status" sort={sort} onToggle={toggle}>
+                  Decision
+                </SortableHead>
+                <SortableHead sortKey="decided" sort={sort} onToggle={toggle}>
+                  Decided on
+                </SortableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {applications.map((app) => {
+              {sorted.map((app, rowIndex) => {
                 const income = app["monthlyIncome"] as {
                   amount: string;
                   currency: "NGN" | "USD";
@@ -115,7 +184,7 @@ function ApplicationsPage() {
                 const status = app["status"] as string;
 
                 return (
-                  <TableRow key={app["id"] as string}>
+                  <TableRow key={app["id"] as string} {...rowProps(rowIndex)}>
                     <TableCell>
                       <Link
                         to="/app/applications/$applicationId"
@@ -177,7 +246,31 @@ function ApplicationsPage() {
                         : "Not yet"}
                     </TableCell>
                     <TableCell>
-                      <Pill tone={STATUS_TONE[status] ?? "muted"}>{status.replace(/_/g, " ")}</Pill>
+                      <BackgroundCheckPill
+                        status={
+                          ((
+                            app["backgroundCheck"] as { status?: BackgroundCheckStatus } | undefined
+                          )?.status ?? "not_started") as BackgroundCheckStatus
+                        }
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Pill tone={STATUS_TONE[status] ?? "muted"}>
+                        {APPLICATION_STATUS[status]?.label ?? status.replace(/_/g, " ")}
+                      </Pill>
+                    </TableCell>
+                    <TableCell className="tabular text-sm">
+                      {(status === "approved" || status === "declined") && app["decidedOn"] ? (
+                        <>
+                          {formatDate(String(app["decidedOn"]).slice(0, 10))}
+                          <span className="block text-xs text-muted-foreground">
+                            {status === "approved" ? "Approved" : "Declined"}
+                            {app["decidedByName"] ? ` by ${app["decidedByName"] as string}` : ""}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
                     </TableCell>
                   </TableRow>
                 );

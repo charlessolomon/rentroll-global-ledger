@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Banknote, Receipt } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { CurrencyStack } from "@/components/kit/Money";
 import { EmptyState, SectionHeading, StatTile } from "@/components/kit/Layout";
+import { DensityToggle, SortableHead } from "@/components/kit/TableTools";
+import { useRowNavigation, useTableDensity, useTableSort } from "@/lib/table-tools";
 import { Pill } from "@/components/kit/Pill";
 import {
   AllocationPanel,
@@ -54,7 +56,7 @@ import { CollectedThisMonth } from "@/components/money/CollectedThisMonth";
 export const Route = createFileRoute("/app/money")({
   head: () => ({
     meta: [
-      { title: "Money | Rentroll" },
+      { title: "Payments | Rentroll" },
       {
         name: "description",
         content:
@@ -89,9 +91,28 @@ function MoneyPage() {
 
   const charges = data?.charges ?? [];
 
+  const sortAccessors = useMemo(
+    () => ({
+      tenant: (c: (typeof charges)[number]) => c.tenantName,
+      covers: (c: (typeof charges)[number]) => c.label,
+      due: (c: (typeof charges)[number]) => c.dueDate,
+      amount: (c: (typeof charges)[number]) => Number(c.amount.amount),
+      outstanding: (c: (typeof charges)[number]) => Number(c.outstanding.amount),
+      status: (c: (typeof charges)[number]) => c.status,
+    }),
+    [],
+  );
+
+  const { sorted, sort, toggle } = useTableSort(charges, sortAccessors, {
+    key: "due",
+    direction: "asc",
+  });
+  const { density, setDensity, rowClass } = useTableDensity("money");
+  const { containerProps, rowProps } = useRowNavigation({ rows: sorted });
+
   return (
     <AppShell
-      title="Money"
+      title="Payments"
       subtitle="Charges, payments and allocation"
       actions={canRecord ? <RecordPaymentDialog /> : null}
     >
@@ -118,7 +139,7 @@ function MoneyPage() {
               emptyLabel="Clear"
             />
           </StatTile>
-          <StatTile label="Collected this month" footnote="Cash received, not voided">
+          <StatTile label="Collected this month" footnote="Payment received">
             <CollectedThisMonth rows={dashboard?.collectedThisMonth ?? []} />
           </StatTile>
         </div>
@@ -162,21 +183,37 @@ function MoneyPage() {
             />
           }
         >
-          <div className="overflow-x-auto">
-            <Table>
+          <div className="mb-2 flex justify-end">
+            <DensityToggle density={density} onChange={setDensity} />
+          </div>
+
+          <div className="overflow-x-auto" {...containerProps}>
+            <Table className={rowClass}>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Tenant</TableHead>
-                  <TableHead>What it covers</TableHead>
-                  <TableHead>Due</TableHead>
-                  <TableHead className="text-right">Amount</TableHead>
-                  <TableHead className="text-right">Outstanding</TableHead>
-                  <TableHead>Status</TableHead>
+                  <SortableHead sortKey="tenant" sort={sort} onToggle={toggle}>
+                    Tenant
+                  </SortableHead>
+                  <SortableHead sortKey="covers" sort={sort} onToggle={toggle}>
+                    What it covers
+                  </SortableHead>
+                  <SortableHead sortKey="due" sort={sort} onToggle={toggle}>
+                    Due
+                  </SortableHead>
+                  <SortableHead sortKey="amount" sort={sort} onToggle={toggle} align="right">
+                    Amount
+                  </SortableHead>
+                  <SortableHead sortKey="outstanding" sort={sort} onToggle={toggle} align="right">
+                    Balance due
+                  </SortableHead>
+                  <SortableHead sortKey="status" sort={sort} onToggle={toggle}>
+                    Status
+                  </SortableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {charges.map((charge) => (
-                  <TableRow key={charge.id}>
+                {sorted.map((charge, rowIndex) => (
+                  <TableRow key={charge.id} {...rowProps(rowIndex)}>
                     <TableCell className="font-medium">
                       {charge.tenantName}
                       <span className="block text-xs font-normal text-muted-foreground">

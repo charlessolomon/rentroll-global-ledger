@@ -91,17 +91,17 @@ const DESTINATIONS: Destination[] = [
   },
   {
     to: "/app/tenancies",
-    label: "Tenancies",
+    label: "Lease Management",
     icon: ClipboardList,
     permission: "tenancy.view",
-    keywords: "leases tenants",
+    keywords: "tenancies leases tenants",
   },
   {
     to: "/app/money",
-    label: "Money",
+    label: "Payments",
     icon: Banknote,
     permission: "payment.view",
-    keywords: "charges payments rent arrears",
+    keywords: "money charges payments rent arrears balance due",
   },
   {
     to: "/app/applications",
@@ -112,10 +112,10 @@ const DESTINATIONS: Destination[] = [
   },
   {
     to: "/app/maintenance",
-    label: "Maintenance",
+    label: "Work Orders",
     icon: Hammer,
     permission: "workorder.view",
-    keywords: "repairs work orders vendors",
+    keywords: "maintenance repairs work orders vendors",
   },
   {
     to: "/app/messages",
@@ -126,17 +126,17 @@ const DESTINATIONS: Destination[] = [
   },
   {
     to: "/app/inspections",
-    label: "Inspections",
+    label: "Move-in/Move-out Inspections",
     icon: ClipboardCheck,
     permission: "inspection.record",
-    keywords: "move in move out checklist",
+    keywords: "inspections move in move out checklist condition report",
   },
   {
     to: "/app/people",
-    label: "People",
+    label: "Contacts",
     icon: Users,
     permission: "property.view",
-    keywords: "tenants owners contacts",
+    keywords: "people tenants owners vendors contacts",
   },
   {
     to: "/app/admin",

@@ -2,6 +2,8 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { MessageSquare, Search } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { NewMessageDialog } from "@/components/messages/NewMessageDialog";
+import { useCan, useSession } from "@/lib/session-context";
 import { EmptyState } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
 import { Input } from "@/components/ui/input";
@@ -50,6 +52,10 @@ const KIND_LABEL: Record<ConversationKind, string> = {
  * badge and vice versa, because the two are answering each other.
  */
 function MessagesPage() {
+  const canSendMessages = useCan("message.send");
+  const canViewTenancies = useCan("tenancy.view");
+  const { membership } = useSession();
+  const canStart = canSendMessages && canViewTenancies && membership?.userClass === "INTERNAL";
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"open" | "closed" | "all">("open");
   const [kind, setKind] = useState<string>("all");
@@ -91,6 +97,7 @@ function MessagesPage() {
             ? `${conversations.length} threads · ${unreadTotal} unread`
             : `${conversations.length} threads`
       }
+      actions={canStart ? <NewMessageDialog /> : null}
     >
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <div className="relative min-w-[16rem] flex-1">

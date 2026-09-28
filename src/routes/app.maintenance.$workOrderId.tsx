@@ -42,11 +42,12 @@ import { AiDraft } from "@/components/ai/AiDraft";
 import { CostPanel } from "@/components/operations/CostPanel";
 import { ExpenseDialog } from "@/components/accounting/ExpenseDialog";
 import { RecordThreads } from "@/components/messages/RecordThreads";
-import { NotificationLog } from "@/components/kit/NotificationLog";
+import { TenantCommunications } from "@/components/operations/TenantCommunications";
+import { CompletionDate } from "@/components/operations/CompletionDate";
 import { formatDateTime } from "@/lib/portfolio";
 import { toMoney } from "@/lib/money";
-import { useCan } from "@/lib/session-context";
-import { WO_STATUS, WO_URGENCY } from "./app.maintenance.index";
+import { useCan, useSession } from "@/lib/session-context";
+import { INTAKE_LABEL, WO_STATUS, WO_URGENCY } from "./app.maintenance.index";
 
 export const Route = createFileRoute("/app/maintenance/$workOrderId")({
   head: () => ({
@@ -70,6 +71,8 @@ export const Route = createFileRoute("/app/maintenance/$workOrderId")({
 function WorkOrderDetail() {
   const { workOrderId } = Route.useParams();
   const canClose = useCan("workorder.close");
+  const { membership } = useSession();
+  const isStaff = membership?.userClass === "INTERNAL";
   const canUseAi = useCan("ai.use");
   const triage = useMaintenanceTriage();
 
@@ -149,8 +152,17 @@ function WorkOrderDetail() {
                   <span className="text-xs text-muted-foreground">
                     Reported {formatDateTime(workOrder.reportedOn, jurisdiction?.dateFormat)}
                     {workOrder.reportedByName ? ` by ${workOrder.reportedByName}` : ""}
+                    {` via ${INTAKE_LABEL[workOrder.intakeChannel] ?? "staff"}`}
                   </span>
                 </div>
+                <CompletionDate
+                  workOrderId={workOrderId}
+                  status={workOrder.status}
+                  completedOn={workOrder.completedOn}
+                  reportedOn={workOrder.reportedOn}
+                  canEdit={canClose}
+                  dateFormat={jurisdiction?.dateFormat}
+                />
                 <p className="mt-3 text-sm leading-relaxed">{workOrder.description}</p>
                 {workOrder.closeNote ? (
                   <p className="mt-3 rounded-md bg-paid-soft px-3 py-2 text-sm text-paid">
@@ -265,11 +277,13 @@ function WorkOrderDetail() {
                 description="The vendor and whoever reported it are added for you."
               />
 
-              <NotificationLog
-                subjectType="WorkOrder"
-                subjectId={workOrderId}
-                title="What we sent about this job"
-              />
+              {isStaff ? (
+                <TenantCommunications
+                  workOrderId={workOrderId}
+                  communications={data?.communications ?? []}
+                  canLog={canClose}
+                />
+              ) : null}
 
               <CostPanel
                 workOrderId={workOrderId}
@@ -414,6 +428,7 @@ function CloseOutDialog({
   const [note, setNote] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [cost, setCost] = useState("");
+  const [completedOn, setCompletedOn] = useState(() => localToday());
 
   const mutation = useWorkOrderStatus();
 
@@ -423,6 +438,7 @@ function CloseOutDialog({
         workOrderId,
         status: "closed",
         photos,
+        completedOn,
         // Spread rather than `note: undefined`. Under exactOptionalPropertyTypes
         // an explicitly-undefined property is not the same as an absent one.
         ...(note.trim() ? { note: note.trim() } : {}),
@@ -458,6 +474,19 @@ function CloseOutDialog({
               value={photos}
               onChange={setPhotos}
               label="Take a photograph"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="close-completed">Work completed on</Label>
+            <input
+              id="close-completed"
+              type="date"
+              required
+              max={localToday()}
+              value={completedOn}
+              onChange={(event) => setCompletedOn(event.target.value)}
+              className="tabular flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
             />
           </div>
 
@@ -589,4 +618,10 @@ function Row({ label, value }: { label: string; value: string }) {
       <dd className="text-right font-medium">{value}</dd>
     </div>
   );
+}
+
+function localToday(): string {
+  const now = new Date();
+  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+  return now.toISOString().slice(0, 10);
 }

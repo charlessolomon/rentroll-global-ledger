@@ -3,13 +3,6 @@ import { Mail, MessageSquare, Paperclip, Send, Smartphone, Sparkles } from "luci
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Pill } from "@/components/kit/Pill";
 import { EmptyState } from "@/components/kit/Layout";
 import type { ChatMessage, MessageChannel } from "@/lib/queries";
@@ -201,6 +194,7 @@ export function MessageComposer({
   onSend: (input: {
     body: string;
     channel: MessageChannel;
+    sms?: boolean;
     aiDraftId?: string;
     aiDraftEdited?: boolean;
   }) => void;
@@ -213,7 +207,9 @@ export function MessageComposer({
   placeholder?: string;
 }) {
   const [body, setBody] = useState("");
-  const [channel, setChannel] = useState<MessageChannel>(defaultChannel);
+  const [channel] = useState<MessageChannel>(defaultChannel);
+  const [alsoSms, setAlsoSms] = useState(false);
+  const staffMode = channels.length > 1;
 
   // Held so the send can report honestly whether the agent changed the draft.
   const draftOrigin = useRef<{ id: string; text: string } | null>(null);
@@ -233,7 +229,8 @@ export function MessageComposer({
 
     onSend({
       body: trimmed,
-      channel,
+      channel: staffMode && alsoSms ? "sms" : channel,
+      ...(staffMode ? { sms: alsoSms } : {}),
       ...(fromDraft ? { aiDraftId: origin.id, aiDraftEdited: trimmed !== origin.text.trim() } : {}),
     });
 
@@ -270,26 +267,26 @@ export function MessageComposer({
       />
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
-        <div className="flex items-center gap-2">
-          <Select value={channel} onValueChange={(value) => setChannel(value as MessageChannel)}>
-            <SelectTrigger className="h-9 w-[9.5rem]" aria-label="Send by">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {channels.map((option) => (
-                <SelectItem key={option} value={option}>
-                  {CHANNEL_META[option].label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <span className="text-xs text-muted-foreground">
-            {channel === "in_app"
-              ? "Stays in this thread"
-              : `A copy is also sent by ${CHANNEL_META[channel].label.toLowerCase()}`}
-          </span>
-        </div>
+        {staffMode ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:min-h-9">
+              <input
+                type="checkbox"
+                checked={alsoSms}
+                onChange={(event) => setAlsoSms(event.target.checked)}
+                className="h-4 w-4 accent-primary"
+              />
+              <Smartphone className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+              Also send as SMS text
+            </label>
+            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+              <Mail className="h-3 w-3" aria-hidden />
+              The tenant is emailed a copy automatically
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">Your agent sees this in the app</span>
+        )}
 
         <div className="flex items-center gap-2">
           <span className="hidden text-xs text-muted-foreground sm:inline">

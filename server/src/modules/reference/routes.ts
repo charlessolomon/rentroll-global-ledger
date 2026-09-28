@@ -56,7 +56,7 @@ const jurisdictionSchema = z.object({
           key: z.string(),
           label: z.string(),
           days: z.number().int(),
-          anchor: z.enum(["signing", "move_out", "due_date"]),
+          anchor: z.string(),
         }),
       ),
       eSignableDocumentTypes: z.array(z.string()),

@@ -170,3 +170,21 @@ export async function signPath(
   const signed = await signPaths(organisationId, [path]);
   return signed[path] ?? null;
 }
+
+export async function putObject(
+  organisationId: string,
+  kind: MediaKind,
+  contentType: string,
+  bytes: Uint8Array,
+): Promise<string> {
+  if (!KINDS.includes(kind)) throw badRequest(`Unknown upload kind: ${kind}`);
+  const extension = EXTENSION_BY_TYPE[contentType];
+  if (!extension) throw badRequest(`${contentType} cannot be stored.`);
+
+  const path = `${organisationId}/${kind}/${crypto.randomUUID()}${extension}`;
+  const { error } = await admin()
+    .storage.from(BUCKET)
+    .upload(path, bytes, { contentType, upsert: false });
+  if (error) throw internal("Could not store the attachment.", error);
+  return path;
+}

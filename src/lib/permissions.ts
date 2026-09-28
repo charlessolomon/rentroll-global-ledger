@@ -34,6 +34,9 @@ export const ROLES: Record<RoleKey, Role> = {
       "org.settings",
       "ai.use",
       "audit.view",
+      "sale.view",
+      "sale.create",
+      "sale.approve",
     ],
   },
   manager: {
@@ -64,6 +67,8 @@ export const ROLES: Record<RoleKey, Role> = {
       "message.view",
       "message.send",
       "ai.use",
+      "sale.view",
+      "sale.create",
     ],
   },
   agent: {
@@ -87,6 +92,7 @@ export const ROLES: Record<RoleKey, Role> = {
       "message.view",
       "message.send",
       "ai.use",
+      "sale.view",
     ],
   },
   finance: {
@@ -109,6 +115,7 @@ export const ROLES: Record<RoleKey, Role> = {
       "message.send",
       "ai.use",
       "audit.view",
+      "sale.view",
     ],
   },
   field: {

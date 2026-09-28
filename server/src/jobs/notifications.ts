@@ -263,7 +263,10 @@ export interface DrainResult {
  * never retried; a transient one is returned to the queue with its attempt
  * count incremented, and stops being retried after five.
  */
-export async function drainNotifications(limit = 100): Promise<DrainResult> {
+export async function drainNotifications(
+  limit = 100,
+  onlyIds: readonly string[] | null = null,
+): Promise<DrainResult> {
   const provider = notificationProvider();
 
   return withElevated(
@@ -298,6 +301,7 @@ export async function drainNotifications(limit = 100): Promise<DrainResult> {
           where n.state = 'queued'
             and n.scheduled_for <= now()
             and n.attempts < 5
+            and ($2::uuid[] is null or n.id = any($2::uuid[]))
           order by n.scheduled_for
           limit $1
           -- skip locked, not a plain lock: a second worker takes DIFFERENT rows
@@ -338,7 +342,7 @@ export async function drainNotifications(limit = 100): Promise<DrainResult> {
         left join public.properties p on p.id = te.property_id
         left join public.units u      on u.id = te.unit_id
 `,
-        [limit],
+        [limit, onlyIds && onlyIds.length > 0 ? [...onlyIds] : null],
       );
 
       let sent = 0;

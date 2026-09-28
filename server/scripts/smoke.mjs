@@ -662,8 +662,11 @@ console.log("\ntenant — Chika (external, one tenancy)");
   check("tenant session is EXTERNAL", session.body?.user?.userClass === "EXTERNAL");
 
   const tenancies = await get(tenant, `/v1/organisations/${ORG_ASHGROVE}/tenancies`);
-  const count = (tenancies.body?.tenancies ?? []).length;
-  check("tenant sees exactly their own tenancy", count === 1, `got ${count}`);
+  check(
+    "tenant is refused the STAFF tenancy list, absent not hidden",
+    tenancies.status === 404,
+    `got ${tenancies.status}`,
+  );
 
   const properties = await get(tenant, `/v1/organisations/${ORG_ASHGROVE}/properties`);
   const visible = (properties.body?.properties ?? []).length;
@@ -1324,6 +1327,139 @@ console.log("\norganisation settings");
 }
 
 // ---------------------------------------------------------------- cross-org
+
+console.log("\nsales contracts, instalments and milestones");
+{
+  const salesTenant = await signIn("chika.umeh@example.com");
+
+  const list = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/sales-contracts`);
+  check("an admin can list sales contracts", list.status === 200, `got ${list.status}`);
+
+  const contracts = list.body?.contracts ?? [];
+  check("the seeded off-plan sale is present", contracts.length >= 1, `got ${contracts.length}`);
+
+  const sale = contracts.find((c) => c.reference === "ASH-OFP-2026-001");
+  check(
+    "the price crosses the wire as a decimal string, never a float",
+    typeof sale?.price?.amount === "string",
+  );
+
+  if (sale) {
+    const owed = Number(sale.price.amount) - Number(sale.paid);
+    check(
+      "outstanding is exactly price minus what was paid",
+      Math.abs(Number(sale.outstanding) - owed) < 0.005,
+      `outstanding ${sale.outstanding}, price ${sale.price.amount}, paid ${sale.paid}`,
+    );
+
+    const detail = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/sales-contracts/${sale.id}`);
+    check("the contract detail returns 200", detail.status === 200, `got ${detail.status}`);
+
+    const charges = detail.body?.charges ?? [];
+    const raised = charges.reduce((sum, c) => sum + Math.round(Number(c.amount.amount) * 100), 0);
+    check(
+      "the instalments raised sum to the contract price exactly",
+      raised === Math.round(Number(sale.price.amount) * 100),
+      `raised ${raised / 100} vs price ${sale.price.amount}`,
+    );
+
+    check(
+      "milestones come back in construction order",
+      (detail.body?.milestones ?? []).every(
+        (m, i, all) => i === 0 || all[i - 1].sequence < m.sequence,
+      ),
+    );
+
+    const refused = await get(
+      salesTenant,
+      `/v1/organisations/${ORG_ASHGROVE}/sales-contracts/${sale.id}`,
+    );
+    check("a tenant cannot open a sales contract", refused.status === 404, `got ${refused.status}`);
+  }
+
+  const tenantList = await get(salesTenant, `/v1/organisations/${ORG_ASHGROVE}/sales-contracts`);
+  {
+    const before = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/sales-contracts`);
+    const target = (before.body?.contracts ?? []).find((c) => c.reference === "ASH-OFP-2026-001");
+
+    if (target) {
+      const refused = await post(
+        salesTenant,
+        `/v1/organisations/${ORG_ASHGROVE}/sales-contracts/${target.id}/payments`,
+        { amount: "1000", receivedOn: "2026-09-01", method: "transfer", reference: "SMOKE-T" },
+      );
+      check(
+        "a tenant cannot record a sale payment",
+        refused.status === 403 || refused.status === 404,
+        `got ${refused.status}`,
+      );
+
+      const saleRef = `SMOKE-SALE-${Date.now()}`;
+      const paid = await post(
+        admin,
+        `/v1/organisations/${ORG_ASHGROVE}/sales-contracts/${target.id}/payments`,
+        { amount: "14500000", receivedOn: "2026-09-01", method: "transfer", reference: saleRef },
+      );
+      check("a sale payment can be recorded", paid.status === 201, `got ${paid.status}`);
+      check(
+        "it is applied to exactly one instalment, oldest first, with nothing left over",
+        paid.body?.allocated === 1 && Number(paid.body?.unallocated) === 0,
+        JSON.stringify(paid.body),
+      );
+
+      const after = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/sales-contracts`);
+      const now = (after.body?.contracts ?? []).find((c) => c.id === target.id);
+      check(
+        "outstanding falls by exactly the amount paid",
+        Math.round((Number(target.outstanding) - Number(now?.outstanding)) * 100) === 1450000000,
+        `${target.outstanding} -> ${now?.outstanding}`,
+      );
+
+      const rentAfter = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/dashboard`);
+      check(
+        "a sale payment does not move the rent arrears total",
+        (rentAfter.body?.owed ?? []).some(
+          (o) => o.currency === "NGN" && Number(o.amount) === 3900000,
+        ),
+        JSON.stringify(rentAfter.body?.owed),
+      );
+
+      const duplicate = await post(
+        admin,
+        `/v1/organisations/${ORG_ASHGROVE}/sales-contracts/${target.id}/payments`,
+        { amount: "1", receivedOn: "2026-09-01", method: "transfer", reference: saleRef },
+      );
+      check(
+        "the same bank reference twice is refused with a message that says why",
+        duplicate.status === 409 && /same transfer/i.test(duplicate.body?.error?.message ?? ""),
+        duplicate.body?.error?.message,
+      );
+
+      if (paid.body?.id) {
+        const voided = await post(
+          admin,
+          `/v1/organisations/${ORG_ASHGROVE}/payments/${paid.body.id}/void`,
+          { reason: "Smoke test cleanup" },
+        );
+        check("a sale payment can be voided", voided.status === 200, `got ${voided.status}`);
+
+        const restored = await get(admin, `/v1/organisations/${ORG_ASHGROVE}/sales-contracts`);
+        const back = (restored.body?.contracts ?? []).find((c) => c.id === target.id);
+        check(
+          "voiding restores the outstanding balance exactly",
+          back?.outstanding === target.outstanding,
+          `${target.outstanding} -> ${back?.outstanding}`,
+        );
+      }
+    }
+  }
+
+  check(
+    "a tenant is refused the sales list, absent not hidden",
+    tenantList.status === 404,
+    `got ${tenantList.status}`,
+  );
+}
 
 console.log("\ncross-organisation isolation");
 {

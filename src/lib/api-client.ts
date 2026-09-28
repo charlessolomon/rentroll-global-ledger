@@ -13,6 +13,7 @@ import { getAccessToken, supabase } from "./supabase";
  */
 
 const baseUrl = (import.meta.env["VITE_API_URL"] ?? "http://localhost:3001").replace(/\/$/, "");
+export const apiBaseUrl = baseUrl;
 
 export type ApiErrorCode =
   | "bad_request"

@@ -150,6 +150,13 @@ export function translatePgError(error: unknown): AppError {
 
   switch (error.code) {
     case "23505": // unique_violation
+      if (error.constraint === "payments_reference_unique") {
+        return new AppError(
+          "conflict",
+          "A payment with that reference is already recorded. Check it is not the same transfer entered twice, or use the bank's full reference.",
+          { detail, cause: error },
+        );
+      }
       return new AppError("conflict", "That record already exists.", { detail, cause: error });
 
     case "23503": // foreign_key_violation

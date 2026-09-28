@@ -151,6 +151,7 @@ export async function tenancyRoutes(fastify: FastifyInstance): Promise<void> {
             tenancy: z.any(),
             charges: z.array(z.any()),
             payments: z.array(z.any()),
+            pendingPayments: z.array(z.any()),
             balances: z.array(z.any()),
             compliance: z.array(z.any()),
           }),
@@ -242,6 +243,19 @@ export async function tenancyRoutes(fastify: FastifyInstance): Promise<void> {
           [tenancyId],
         );
 
+        const pendingPayments = await client.query(
+          `
+          select pi.id, pi.amount_minor::text as amount_minor, pi.currency, pi.gateway,
+                 pi.reference, pi.created_at
+            from public.payment_intents pi
+           where pi.tenancy_id = $1
+             and pi.state = 'created'
+             and pi.created_at > now() - interval '7 days'
+           order by pi.created_at desc
+          `,
+          [tenancyId],
+        );
+
         // Per currency, never summed across. See the note at the top.
         const balances = await client.query(
           `
@@ -307,6 +321,19 @@ export async function tenancyRoutes(fastify: FastifyInstance): Promise<void> {
             recordedByName: p.recorded_by_name,
             allocations: p.allocations,
           })),
+          pendingPayments: pendingPayments.rows.map((intent) => {
+            const digits = String(intent.amount_minor).padStart(3, "0");
+            return {
+              id: intent.id,
+              amount: {
+                amount: `${digits.slice(0, -2)}.${digits.slice(-2)}`,
+                currency: intent.currency,
+              },
+              gateway: intent.gateway,
+              reference: intent.reference,
+              startedAt: new Date(intent.created_at).toISOString(),
+            };
+          }),
           balances: balances.rows,
           compliance: compliance.rows,
         };

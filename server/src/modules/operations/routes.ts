@@ -3,8 +3,15 @@ import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { readAsUser, withUser } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
-import { loadOrgContext, requirePermission, requireVisibility } from "../../lib/access.js";
+import {
+  isInternal,
+  loadOrgContext,
+  requireInternal,
+  requirePermission,
+  requireVisibility,
+} from "../../lib/access.js";
 import { notFound, unprocessable } from "../../lib/errors.js";
+import { dispatchNow, queueWorkOrderStatusNotifications } from "../../lib/outbox.js";
 
 /**
  * Applications, maintenance, vendors and the audit log.
@@ -16,6 +23,14 @@ import { notFound, unprocessable } from "../../lib/errors.js";
  */
 
 const params = z.object({ organisationId: z.string().uuid() });
+
+const BACKGROUND_CHECK_STATUSES = [
+  "not_started",
+  "in_progress",
+  "clear",
+  "concerns",
+  "not_required",
+] as const;
 
 export async function operationsRoutes(fastify: FastifyInstance): Promise<void> {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
@@ -43,7 +58,9 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           `
           select a.id, a.status, a.fee_status,
                  a.fee_amount::text as fee_amount, a.fee_currency,
-                 a.submitted_on, a.decided_on, a.current_step,
+                 a.submitted_on, a.decided_on, a.current_step, a.source,
+                 a.background_check_status, a.background_check_updated_at,
+                 bcu.name as background_check_updated_by_name, dcu.name as decided_by_name,
                  pa.id as party_id, pa.name as applicant_name, pa.email, pa.phone,
                  pa.avatar_url, pa.employer,
                  pa.monthly_income_amount::text as income_amount, pa.monthly_income_currency,
@@ -56,6 +73,8 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           join public.properties p on p.id = a.property_id
           left join public.units u on u.id = a.unit_id
           left join public.identity_verifications iv on iv.application_id = a.id
+          left join public.users bcu on bcu.id = a.background_check_updated_by
+          left join public.users dcu on dcu.id = a.decided_by
           where ($1::text is null or a.status = $1::public.application_status)
           order by a.submitted_on desc nulls last, a.created_at desc
           `,
@@ -87,7 +106,9 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           `
           select a.id, a.status, a.fee_status, a.answers,
                  a.fee_amount::text as fee_amount, a.fee_currency,
-                 a.submitted_on, a.decided_on, a.decision_note, a.current_step,
+                 a.submitted_on, a.decided_on, a.decision_note, a.current_step, a.source,
+                 a.background_check_status, a.background_check_updated_at,
+                 bcu.name as background_check_updated_by_name, dcu.name as decided_by_name,
                  pa.id as party_id, pa.name as applicant_name, pa.email, pa.phone,
                  pa.avatar_url, pa.employer,
                  pa.monthly_income_amount::text as income_amount, pa.monthly_income_currency,
@@ -102,6 +123,8 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           join public.properties p on p.id = a.property_id
           left join public.units u on u.id = a.unit_id
           left join public.identity_verifications iv on iv.application_id = a.id
+          left join public.users bcu on bcu.id = a.background_check_updated_by
+          left join public.users dcu on dcu.id = a.decided_by
           where a.id = $1
           `,
           [applicationId],
@@ -181,6 +204,56 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
     },
   );
 
+  app.post(
+    "/organisations/:organisationId/applications/:applicationId/background-check",
+    {
+      schema: {
+        params: params.extend({ applicationId: z.string().uuid() }),
+        body: z.object({ status: z.enum(BACKGROUND_CHECK_STATUSES) }),
+        response: {
+          200: z.object({
+            id: z.string().uuid(),
+            status: z.string(),
+            updatedAt: z.string(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, applicationId } = request.params;
+
+      return withUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth, organisationId);
+        requirePermission(context, "application.review");
+
+        const { rows } = await client.query<{
+          id: string;
+          background_check_status: string;
+          background_check_updated_at: Date;
+        }>(
+          `
+          update public.applications
+             set background_check_status = $2::public.background_check_status,
+                 background_check_updated_at = now(),
+                 background_check_updated_by = $3
+           where id = $1
+          returning id, background_check_status, background_check_updated_at
+          `,
+          [applicationId, request.body.status, auth.id],
+        );
+
+        const row = rows[0];
+        if (!row) throw notFound("Application");
+        return {
+          id: row.id,
+          status: row.background_check_status,
+          updatedAt: new Date(row.background_check_updated_at).toISOString(),
+        };
+      });
+    },
+  );
+
   // ------------------------------------------------------------- maintenance
 
   app.get(
@@ -204,6 +277,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           `
           select w.id, w.reference, w.title, w.description, w.category, w.urgency,
                  w.status, w.reported_on, w.closed_at, w.close_note,
+                 w.intake_channel, w.completed_on::text as completed_on,
                  w.cost_amount::text as cost_amount, w.cost_currency,
                  p.name as property_name, u.label as unit_label,
                  v.name as vendor_name, v.trade as vendor_trade,
@@ -232,7 +306,13 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
     {
       schema: {
         params: params.extend({ workOrderId: z.string().uuid() }),
-        response: { 200: z.object({ workOrder: z.any(), events: z.array(z.any()) }) },
+        response: {
+          200: z.object({
+            workOrder: z.any(),
+            events: z.array(z.any()),
+            communications: z.array(z.any()),
+          }),
+        },
       },
     },
     async (request) => {
@@ -247,6 +327,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           `
           select w.id, w.reference, w.title, w.description, w.category, w.urgency,
                  w.status, w.reported_on, w.closed_at, w.close_note,
+                 w.intake_channel, w.completed_on::text as completed_on,
                  w.cost_amount::text as cost_amount, w.cost_currency,
                  w.property_id, w.unit_id, w.vendor_id,
                  p.name as property_name, p.jurisdiction_code, u.label as unit_label,
@@ -298,7 +379,65 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           [workOrderId],
         );
 
+        const staffView = isInternal(context);
+        const { rows: contactRows } = staffView
+          ? await client.query(
+              `
+          select c.id, c.channel::text as channel, c.direction::text as direction,
+                 c.contacted_at, c.summary, us.name as recorded_by_name
+            from public.work_order_contacts c
+            left join public.users us on us.id = c.recorded_by
+           where c.work_order_id = $1
+          `,
+              [workOrderId],
+            )
+          : { rows: [] as Record<string, unknown>[] };
+
+        const { rows: notificationRows } = staffView
+          ? await client.query(
+              `
+          select n.id, n.channel::text as channel, n.state::text as state, n.destination,
+                 n.rendered_subject, n.rendered_body, n.created_at, n.sent_at, n.last_error,
+                 pa.name as party_name
+            from public.notifications n
+            left join public.parties pa on pa.id = n.party_id
+           where (n.subject_type = 'WorkOrder' and n.subject_id = $1)
+              or (n.subject_type = 'WorkOrderEvent' and n.subject_id in (
+                    select e.id from public.work_order_events e where e.work_order_id = $1))
+          `,
+              [workOrderId],
+            )
+          : { rows: [] as Record<string, unknown>[] };
+
+        const communications = [
+          ...contactRows.map((c) => ({
+            id: c.id as string,
+            kind: "manual" as const,
+            channel: c.channel as string,
+            direction: c.direction as string,
+            at: new Date(c.contacted_at as string).toISOString(),
+            summary: c.summary as string,
+            byName: (c.recorded_by_name as string | null) ?? null,
+            state: null,
+            destination: null,
+            error: null,
+          })),
+          ...notificationRows.map((n) => ({
+            id: n.id as string,
+            kind: "notification" as const,
+            channel: n.channel as string,
+            direction: "outbound",
+            at: new Date((n.sent_at ?? n.created_at) as string).toISOString(),
+            summary: ((n.rendered_subject as string | null) ?? (n.rendered_body as string)) || "",
+            byName: null,
+            state: n.state as string,
+            destination: maskDestination(n.destination as string),
+            error: (n.last_error as string | null) ?? null,
+          })),
+        ].sort((a, b) => b.at.localeCompare(a.at));
+
         return {
+          communications,
           workOrder: {
             ...toWorkOrder(row),
             propertyId: row.property_id,
@@ -358,6 +497,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           status: z.enum(["open", "assigned", "in_progress", "on_hold", "closed", "cancelled"]),
           note: z.string().max(2000).optional(),
           photos: z.array(z.string().max(500)).max(12).optional(),
+          completedOn: isoDate.optional(),
           cost: z
             .object({
               amount: z.string().regex(/^\d+(\.\d{1,4})?$/, "Money must be a decimal string."),
@@ -373,19 +513,20 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId, workOrderId } = request.params;
       const body = request.body;
 
-      return withUser(contextFrom(request, organisationId), async (client) => {
+      const result = await withUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "workorder.close");
 
-        const current = await client.query<{ status: string }>(
-          "select status from public.work_orders where id = $1",
+        const current = await client.query<{ status: string; reported_on_date: string }>(
+          `select status, (reported_on at time zone 'UTC')::date::text as reported_on_date
+             from public.work_orders where id = $1`,
           [workOrderId],
         );
         const row = current.rows[0];
-        // RLS filtered it, so out of scope and non-existent are one answer.
         if (!row) throw notFound("Work order");
 
         const photos = body.photos ?? [];
+        assertOwnPaths(organisationId, photos);
 
         if (body.status === "closed" && photos.length === 0) {
           throw unprocessable(
@@ -393,12 +534,18 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           );
         }
 
+        const completedOn = body.status === "closed" ? (body.completedOn ?? todayUtc()) : null;
+        if (completedOn) assertCompletionDate(completedOn, row.reported_on_date);
+
         await client.query(
           `
           update public.work_orders
              set status        = $2::public.work_order_status,
                  closed_at     = case when $2 = 'closed' then now() else null end,
                  close_note    = case when $2 = 'closed' then $3 else close_note end,
+                 completed_on  = case when $2 = 'closed' then $6::date
+                                      when $2 = 'cancelled' then completed_on
+                                      else null end,
                  cost_amount   = coalesce($4::numeric, cost_amount),
                  cost_currency = coalesce($5::public.currency_code, cost_currency)
            where id = $1
@@ -409,15 +556,17 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
             body.note ?? null,
             body.cost?.amount ?? null,
             body.cost?.currency ?? null,
+            completedOn,
           ],
         );
 
-        await client.query(
+        const { rows: eventRows } = await client.query<{ id: string }>(
           `
           insert into public.work_order_events
             (organisation_id, work_order_id, from_status, to_status, note,
              photo_storage_paths, actor_user_id)
           values ($1, $2, $3::public.work_order_status, $4::public.work_order_status, $5, $6, $7)
+          returning id
           `,
           [
             organisationId,
@@ -430,8 +579,22 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           ],
         );
 
-        return { id: workOrderId, status: body.status };
+        const event = eventRows[0];
+        const queued =
+          body.status !== row.status && event
+            ? await queueWorkOrderStatusNotifications(client, {
+                organisationId,
+                workOrderId,
+                eventId: event.id,
+                toStatus: body.status,
+              })
+            : [];
+
+        return { response: { id: workOrderId, status: body.status }, queued };
       });
+
+      dispatchNow(result.queued, request.log);
+      return result.response;
     },
   );
 
@@ -451,7 +614,7 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       const { organisationId, workOrderId } = request.params;
       const { vendorId } = request.body;
 
-      return withUser(contextFrom(request, organisationId), async (client) => {
+      const result = await withUser(contextFrom(request, organisationId), async (client) => {
         const context = await loadOrgContext(client, auth, organisationId);
         requirePermission(context, "workorder.close");
 
@@ -480,18 +643,130 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
           [workOrderId, vendorId, nextStatus],
         );
 
+        let queued: string[] = [];
         if (nextStatus !== row.status) {
-          await client.query(
+          const { rows: eventRows } = await client.query<{ id: string }>(
             `
             insert into public.work_order_events
               (organisation_id, work_order_id, from_status, to_status, note, actor_user_id)
             values ($1, $2, $3::public.work_order_status, $4::public.work_order_status, $5, $6)
+            returning id
             `,
             [organisationId, workOrderId, row.status, nextStatus, "Vendor assigned", auth.id],
           );
+          const event = eventRows[0];
+          if (event) {
+            queued = await queueWorkOrderStatusNotifications(client, {
+              organisationId,
+              workOrderId,
+              eventId: event.id,
+              toStatus: nextStatus,
+            });
+          }
         }
 
-        return { id: workOrderId, status: nextStatus };
+        return { response: { id: workOrderId, status: nextStatus }, queued };
+      });
+
+      dispatchNow(result.queued, request.log);
+      return result.response;
+    },
+  );
+
+  app.post(
+    "/organisations/:organisationId/work-orders/:workOrderId/contacts",
+    {
+      schema: {
+        params: params.extend({ workOrderId: z.string().uuid() }),
+        body: z.object({
+          channel: z.enum(["phone", "whatsapp", "sms", "email", "in_person"]),
+          direction: z.enum(["outbound", "inbound"]).default("outbound"),
+          contactedAt: z.string().datetime({ offset: true }),
+          summary: z.string().trim().min(1).max(2000),
+        }),
+        response: { 200: z.object({ id: z.string().uuid() }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, workOrderId } = request.params;
+      const body = request.body;
+
+      if (new Date(body.contactedAt).getTime() > Date.now() + 5 * 60_000) {
+        throw unprocessable("A contact cannot be logged in the future.");
+      }
+
+      return withUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth, organisationId);
+        requirePermission(context, "workorder.close");
+        requireInternal(context);
+
+        const exists = await client.query("select 1 from public.work_orders where id = $1", [
+          workOrderId,
+        ]);
+        if (exists.rows.length === 0) throw notFound("Work order");
+
+        const { rows } = await client.query<{ id: string }>(
+          `
+          insert into public.work_order_contacts
+            (organisation_id, work_order_id, channel, direction, contacted_at, summary, recorded_by)
+          values ($1, $2, $3::public.contact_channel, $4::public.contact_direction, $5, $6, $7)
+          returning id
+          `,
+          [
+            organisationId,
+            workOrderId,
+            body.channel,
+            body.direction,
+            body.contactedAt,
+            body.summary,
+            auth.id,
+          ],
+        );
+        const row = rows[0];
+        if (!row) throw notFound("Work order");
+        return { id: row.id };
+      });
+    },
+  );
+
+  app.post(
+    "/organisations/:organisationId/work-orders/:workOrderId/completed-on",
+    {
+      schema: {
+        params: params.extend({ workOrderId: z.string().uuid() }),
+        body: z.object({ completedOn: isoDate }),
+        response: { 200: z.object({ id: z.string().uuid(), completedOn: z.string() }) },
+      },
+    },
+    async (request) => {
+      const auth = await fastify.requireAuth(request);
+      const { organisationId, workOrderId } = request.params;
+      const { completedOn } = request.body;
+
+      return withUser(contextFrom(request, organisationId), async (client) => {
+        const context = await loadOrgContext(client, auth, organisationId);
+        requirePermission(context, "workorder.close");
+
+        const current = await client.query<{ status: string; reported_on_date: string }>(
+          `select status, (reported_on at time zone 'UTC')::date::text as reported_on_date
+             from public.work_orders where id = $1`,
+          [workOrderId],
+        );
+        const row = current.rows[0];
+        if (!row) throw notFound("Work order");
+        if (row.status !== "closed" && row.status !== "in_progress") {
+          throw unprocessable(
+            "A completion date can be recorded once work is in progress or the order is closed.",
+          );
+        }
+        assertCompletionDate(completedOn, row.reported_on_date);
+
+        await client.query("update public.work_orders set completed_on = $2::date where id = $1", [
+          workOrderId,
+          completedOn,
+        ]);
+        return { id: workOrderId, completedOn };
       });
     },
   );
@@ -543,7 +818,6 @@ export async function operationsRoutes(fastify: FastifyInstance): Promise<void> 
       });
     },
   );
-
 
   /**
    * THE BUILDINGS THIS PERSON LOOKS AFTER. No money, by construction.
@@ -681,6 +955,13 @@ function toApplication(row: Record<string, unknown>) {
       : null,
     submittedOn: row["submitted_on"] as string | null,
     decidedOn: row["decided_on"] as string | null,
+    decidedByName: (row["decided_by_name"] as string | null) ?? null,
+    source: (row["source"] as string | null) ?? "public_form",
+    backgroundCheck: {
+      status: (row["background_check_status"] as string | null) ?? "not_started",
+      updatedAt: (row["background_check_updated_at"] as string | null) ?? null,
+      updatedByName: (row["background_check_updated_by_name"] as string | null) ?? null,
+    },
     currentStep: row["current_step"] as string | null,
     partyId: row["party_id"] as string,
     applicantName: row["applicant_name"] as string,
@@ -704,6 +985,45 @@ function toApplication(row: Record<string, unknown>) {
   };
 }
 
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a YYYY-MM-DD date.");
+
+function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function latestLocalDate(): string {
+  return new Date(Date.now() + 14 * 3_600_000).toISOString().slice(0, 10);
+}
+
+function assertCompletionDate(completedOn: string, reportedOn: string): void {
+  if (Number.isNaN(Date.parse(`${completedOn}T00:00:00Z`))) {
+    throw unprocessable("That completion date is not a real date.");
+  }
+  if (completedOn > latestLocalDate()) {
+    throw unprocessable("Work cannot be recorded as completed on a future date.");
+  }
+  if (completedOn < reportedOn) {
+    throw unprocessable("Work cannot be completed before it was reported.");
+  }
+}
+
+function assertOwnPaths(organisationId: string, paths: readonly string[]): void {
+  const prefix = `${organisationId}/`;
+  const foreign = paths.filter((path) => !path.startsWith(prefix) || path.includes(".."));
+  if (foreign.length > 0) {
+    throw unprocessable("One or more attachments do not belong to this organisation.");
+  }
+}
+
+function maskDestination(destination: string): string {
+  if (destination.includes("@")) {
+    const [local = "", domain = ""] = destination.split("@");
+    return `${local.slice(0, 2)}***@${domain}`;
+  }
+  const digits = destination.replace(/\D/g, "");
+  return digits.length > 4 ? `***${digits.slice(-4)}` : "***";
+}
+
 function toWorkOrder(row: Record<string, unknown>) {
   return {
     id: row["id"] as string,
@@ -716,6 +1036,8 @@ function toWorkOrder(row: Record<string, unknown>) {
     reportedOn: row["reported_on"] as string,
     closedAt: row["closed_at"] as string | null,
     closeNote: row["close_note"] as string | null,
+    intakeChannel: (row["intake_channel"] as string | null) ?? "staff",
+    completedOn: (row["completed_on"] as string | null) ?? null,
     cost: row["cost_amount"]
       ? { amount: row["cost_amount"] as string, currency: row["cost_currency"] as string }
       : null,

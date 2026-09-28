@@ -41,7 +41,7 @@ import { formatDate } from "@/lib/portfolio";
 export const Route = createFileRoute("/app/accounting")({
   head: () => ({
     meta: [
-      { title: "Accounting | Rentroll" },
+      { title: "Bills & Statements | Rentroll" },
       {
         name: "description",
         content:
@@ -88,7 +88,7 @@ function AccountingPage() {
 
   return (
     <AppShell
-      title="Accounting"
+      title="Bills & Statements"
       subtitle="What came in, what went out, and what it is contracted to be"
       actions={
         canRecord ? (

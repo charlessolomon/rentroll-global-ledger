@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Users,
   Wrench,
+  Landmark,
 } from "lucide-react";
 import { RentrollWordmark } from "@/components/brand/Brand";
 import { useSession } from "@/lib/session-context";
@@ -60,27 +61,38 @@ const PERSONAL: NavItem[] = [
 const PRIMARY: NavItem[] = [
   { to: "/app", label: "Dashboard", icon: Gauge, permission: "property.view" },
   { to: "/app/properties", label: "Properties", icon: Building2, permission: "property.view" },
-  { to: "/app/tenancies", label: "Tenancies", icon: ClipboardList, permission: "tenancy.view" },
-  { to: "/app/money", label: "Money", icon: Banknote, permission: "payment.view" },
+  {
+    to: "/app/tenancies",
+    label: "Lease Management",
+    icon: ClipboardList,
+    permission: "tenancy.view",
+  },
+  { to: "/app/money", label: "Payments", icon: Banknote, permission: "payment.view" },
   // Sits next to Money because they are two halves of one ledger: Money is what
   // tenants owe and paid, Accounting is what the agency spent and what that
   // leaves an owner.
-  { to: "/app/accounting", label: "Accounting", icon: Calculator, permission: "payment.view" },
+  {
+    to: "/app/accounting",
+    label: "Bills & Statements",
+    icon: Calculator,
+    permission: "payment.view",
+  },
+  { to: "/app/sales", label: "Sales", icon: Landmark, permission: "sale.view" },
   {
     to: "/app/applications",
     label: "Applications",
     icon: FileText,
     permission: "application.view",
   },
-  { to: "/app/maintenance", label: "Maintenance", icon: Hammer, permission: "workorder.view" },
+  { to: "/app/maintenance", label: "Work Orders", icon: Hammer, permission: "workorder.view" },
   { to: "/app/messages", label: "Messages", icon: MessageSquare, permission: "message.view" },
   {
     to: "/app/inspections",
-    label: "Inspections",
+    label: "Move-in/out Inspections",
     icon: ClipboardCheck,
     permission: "inspection.record",
   },
-  { to: "/app/people", label: "People", icon: Users, permission: "property.view" },
+  { to: "/app/people", label: "Contacts", icon: Users, permission: "property.view" },
   // Behind tenancy.create because that is what it ultimately does — bring
   // existing lettings in rather than key them one at a time.
   { to: "/app/import", label: "Import", icon: Upload, permission: "tenancy.create" },

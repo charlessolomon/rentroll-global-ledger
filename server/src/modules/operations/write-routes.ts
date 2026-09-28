@@ -9,7 +9,7 @@ import {
   requirePermission,
   requireVisibility,
 } from "../../lib/access.js";
-import { conflict, notFound } from "../../lib/errors.js";
+import { conflict, notFound, unprocessable } from "../../lib/errors.js";
 
 /**
  * VENDORS AND STAFF-RAISED WORK ORDERS.
@@ -34,6 +34,24 @@ const orgParams = z.object({ organisationId: z.string().uuid() });
 const decimal = z.string().regex(/^\d+(\.\d{1,4})?$/, "Money must be a decimal string.");
 
 const URGENCIES = ["low", "normal", "high", "emergency"] as const;
+
+const INTAKE_CHANNELS = ["tenant_app", "phone", "whatsapp", "email", "walk_in", "staff"] as const;
+
+const INTAKE_LABEL: Record<(typeof INTAKE_CHANNELS)[number], string> = {
+  tenant_app: "the tenant app",
+  phone: "phone call",
+  whatsapp: "WhatsApp",
+  email: "email",
+  walk_in: "walk-in",
+  staff: "a staff observation",
+};
+
+const INTAKE_TO_CONTACT: Partial<Record<(typeof INTAKE_CHANNELS)[number], string>> = {
+  phone: "phone",
+  whatsapp: "whatsapp",
+  email: "email",
+  walk_in: "in_person",
+};
 
 /**
  * The next per-organisation work order reference.
@@ -253,6 +271,8 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
           vendorId: z.string().uuid().optional(),
           reportedByPartyId: z.string().uuid().optional(),
           photoPaths: z.array(z.string().max(400)).max(10).default([]),
+          intakeChannel: z.enum(INTAKE_CHANNELS).default("staff"),
+          reportedAt: z.string().datetime({ offset: true }).optional(),
         }),
         response: { 200: z.object({ id: z.string().uuid(), reference: z.string() }) },
       },
@@ -267,6 +287,26 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
         requirePermission(context, "workorder.close");
         requireInScope(context, input.propertyId);
 
+        if (input.intakeChannel === "tenant_app") {
+          throw unprocessable("Tenant app reports are raised by the tenant from their portal.");
+        }
+        if (input.reportedAt && Date.parse(input.reportedAt) > Date.now() + 5 * 60_000) {
+          throw unprocessable("A request cannot be reported in the future.");
+        }
+        const foreignPhoto = input.photoPaths.find(
+          (path) => !path.startsWith(`${organisationId}/`) || path.includes(".."),
+        );
+        if (foreignPhoto) {
+          throw unprocessable("One or more photos do not belong to this organisation.");
+        }
+
+        if (input.reportedByPartyId) {
+          const reporter = await client.query("select 1 from public.parties where id = $1", [
+            input.reportedByPartyId,
+          ]);
+          if (reporter.rows.length === 0) throw notFound("Person");
+        }
+
         const reference = await nextReference(client, organisationId);
 
         // Assigning at creation sets the status to match, so the queue never
@@ -277,9 +317,11 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
           `
           insert into public.work_orders
             (organisation_id, property_id, unit_id, reference, title, description,
-             category, urgency, status, vendor_id, reported_by_party_id)
+             category, urgency, status, vendor_id, reported_by_party_id,
+             intake_channel, reported_on)
           values ($1, $2, $3, $4, $5, $6, $7,
-                  $8::public.work_order_urgency, $9::public.work_order_status, $10, $11)
+                  $8::public.work_order_urgency, $9::public.work_order_status, $10, $11,
+                  $12::public.work_order_intake, coalesce($13::timestamptz, now()))
           returning id, reference
           `,
           [
@@ -294,11 +336,32 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
             status,
             input.vendorId ?? null,
             input.reportedByPartyId ?? null,
+            input.intakeChannel,
+            input.reportedAt ?? null,
           ],
         );
 
         const row = rows[0];
         if (!row) throw notFound("Work order");
+
+        const contactChannel = INTAKE_TO_CONTACT[input.intakeChannel];
+        if (contactChannel) {
+          await client.query(
+            `
+            insert into public.work_order_contacts
+              (organisation_id, work_order_id, channel, direction, contacted_at, summary, recorded_by)
+            values ($1, $2, $3::public.contact_channel, 'inbound', coalesce($4::timestamptz, now()), $5, $6)
+            `,
+            [
+              organisationId,
+              row.id,
+              contactChannel,
+              input.reportedAt ?? null,
+              `Request received by ${INTAKE_LABEL[input.intakeChannel]}: ${input.title}`,
+              auth.id,
+            ],
+          );
+        }
 
         // The opening event, so the timeline reads from the beginning rather
         // than starting at whatever happened second.
@@ -313,7 +376,7 @@ export async function operationsWriteRoutes(fastify: FastifyInstance): Promise<v
             organisationId,
             row.id,
             status,
-            input.description || "Raised by staff.",
+            input.description || `Logged by staff from ${INTAKE_LABEL[input.intakeChannel]}.`,
             input.photoPaths,
             auth.id,
           ],

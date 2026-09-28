@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import { readAsUser, withUser, type Queryable } from "../../lib/db.js";
+import { readAsUser, withElevated, withUser, type Queryable } from "../../lib/db.js";
 import { contextFrom } from "../../lib/request-context.js";
 import { loadOrgContext, requirePermission, requireVisibility } from "../../lib/access.js";
 import { createHash } from "node:crypto";
@@ -115,6 +115,11 @@ async function resolveESignable(
 }
 
 /** The caller's party id in this organisation, if they have one. Staff have none. */
+const SIGNATORY_WRITE_REASON =
+  "A signatory is EXTERNAL and holds no document.send permission, so RLS correctly refuses " +
+  "them the signature row. The slot was matched as the caller first, and every statement here " +
+  "repeats that ownership predicate, so a caller can only ever write the slot that is theirs.";
+
 async function callerPartyId(
   client: Queryable,
   userId: string,
@@ -934,10 +939,26 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
 
         const next = [...already, { key: input.blockKey, at: new Date().toISOString() }];
 
-        await client.query(
-          `update public.document_signatures set initialled = $2::jsonb where id = $1`,
-          [input.signatureId, JSON.stringify(next)],
+        const written = await withElevated(
+          contextFrom(request, organisationId),
+          async (elevated) => {
+            const { rowCount } = await elevated.query(
+              `update public.document_signatures
+                  set initialled = $2::jsonb
+                where id = $1
+                  and document_id = $3
+                  and signed_at is null
+                  and (user_id = $4::uuid or ($5::uuid is not null and party_id = $5::uuid))`,
+              [input.signatureId, JSON.stringify(next), documentId, auth.id, partyId],
+            );
+            return rowCount ?? 0;
+          },
+          SIGNATORY_WRITE_REASON,
         );
+
+        if (written === 0) {
+          throw conflict("Those initials were not recorded. Reload the document and try again.");
+        }
 
         return { initialled: next };
       });
@@ -1070,8 +1091,11 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
           );
         }
 
-        const { rows } = await client.query<{ id: string; signed_at: string }>(
-          `
+        const { rows } = await withElevated(
+          contextFrom(request, organisationId),
+          async (elevated) =>
+            elevated.query<{ id: string; signed_at: string }>(
+              `
           update public.document_signatures
              set signed_at            = now(),
                  signer_name          = $3,
@@ -1084,22 +1108,27 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
                  ip_address           = nullif($9, '')::inet,
                  user_agent           = left($10, 400)
            where id = $1 and document_id = $2 and signed_at is null
+             and (user_id = $11::uuid or ($12::uuid is not null and party_id = $12::uuid))
            returning id, signed_at
           `,
-          [
-            input.signatureId,
-            documentId,
-            input.typedName,
-            input.initials.toUpperCase(),
-            input.method,
-            input.signatureImagePath ?? null,
-            bodyHash,
-            input.consentTextVersion,
-            request.ip,
-            typeof request.headers["user-agent"] === "string"
-              ? request.headers["user-agent"]
-              : null,
-          ],
+              [
+                input.signatureId,
+                documentId,
+                input.typedName,
+                input.initials.toUpperCase(),
+                input.method,
+                input.signatureImagePath ?? null,
+                bodyHash,
+                input.consentTextVersion,
+                request.ip,
+                typeof request.headers["user-agent"] === "string"
+                  ? request.headers["user-agent"]
+                  : null,
+                auth.id,
+                partyId,
+              ],
+            ),
+          SIGNATORY_WRITE_REASON,
         );
 
         const row = rows[0];
@@ -1108,29 +1137,42 @@ export async function documentRoutes(fastify: FastifyInstance): Promise<void> {
         // The document's own hash is pinned on the first signature. Later
         // comparisons are made against it, so a body edited afterwards no
         // longer matches the signatures that claim to cover it.
-        await client.query(
-          `update public.documents set body_sha256 = coalesce(body_sha256, $2) where id = $1`,
-          [documentId, bodyHash],
+        const complete = await withElevated(
+          contextFrom(request, organisationId),
+          async (elevated) => {
+            await elevated.query(
+              `update public.documents set body_sha256 = coalesce(body_sha256, $2)
+                where id = $1 and organisation_id = $3`,
+              [documentId, bodyHash, organisationId],
+            );
+
+            const { rows: statusRows } = await elevated.query<{ outstanding: number }>(
+              `
+              select count(*) filter (where signed_at is null)::int as outstanding
+              from public.document_signatures
+              where document_id = $1
+              `,
+              [documentId],
+            );
+
+            const everyoneSigned = (statusRows[0]?.outstanding ?? 0) === 0;
+            if (everyoneSigned) {
+              await elevated.query(
+                `update public.documents set signed_at = now()
+                  where id = $1 and organisation_id = $2 and signed_at is null`,
+                [documentId, organisationId],
+              );
+            }
+            return everyoneSigned;
+          },
+          SIGNATORY_WRITE_REASON,
         );
 
-        const { rows: statusRows } = await client.query<{ outstanding: number }>(
-          `
-          select count(*) filter (where signed_at is null)::int as outstanding
-          from public.document_signatures
-          where document_id = $1
-          `,
-          [documentId],
-        );
-
-        const complete = (statusRows[0]?.outstanding ?? 0) === 0;
-        if (complete) {
-          await client.query(
-            `update public.documents set signed_at = now() where id = $1 and signed_at is null`,
-            [documentId],
-          );
-        }
-
-        return { id: row.id, documentComplete: complete, signedAt: row.signed_at };
+        return {
+          id: row.id,
+          documentComplete: complete,
+          signedAt: new Date(row.signed_at).toISOString(),
+        };
       });
     },
   );

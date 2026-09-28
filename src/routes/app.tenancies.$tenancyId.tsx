@@ -41,6 +41,7 @@ function TenancyDetailPage() {
   const tenancy = data?.tenancy;
   const charges = data?.charges ?? [];
   const payments = data?.payments ?? [];
+  const pendingPayments = data?.pendingPayments ?? [];
   const balances = data?.balances ?? [];
   const compliance = data?.compliance ?? [];
 
@@ -166,7 +167,7 @@ function TenancyDetailPage() {
                             <TableHead>What it covers</TableHead>
                             <TableHead>Due</TableHead>
                             <TableHead className="text-right">Amount</TableHead>
-                            <TableHead className="text-right">Outstanding</TableHead>
+                            <TableHead className="text-right">Balance due</TableHead>
                             <TableHead>Status</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -224,11 +225,38 @@ function TenancyDetailPage() {
                     title="Payments"
                     description="Money received, and exactly which charges each payment covered"
                   />
+                  {pendingPayments.length > 0 ? (
+                    <ul className="mb-3 divide-y divide-border rounded-md border border-due/30 bg-due-soft/40">
+                      {pendingPayments.map((pending) => (
+                        <li
+                          key={pending.id}
+                          className="flex items-center justify-between gap-3 px-3 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs text-muted-foreground">
+                                {pending.reference}
+                              </span>
+                              <Pill tone="due">Pending</Pill>
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              Online payment started {formatDate(pending.startedAt.slice(0, 10))}
+                              {pending.gateway ? ` · ${pending.gateway}` : ""} · not yet confirmed
+                              by the processor
+                            </div>
+                          </div>
+                          <div className="tabular text-right text-sm text-muted-foreground">
+                            {formatDecimal(pending.amount.amount, pending.amount.currency)}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                   {payments.length === 0 ? (
                     <EmptyState
                       icon={<Receipt className="h-6 w-6" />}
                       title="No payments yet"
-                      body="Record one from the Money screen."
+                      body="Record one from the Payments screen."
                     />
                   ) : (
                     <ul className="divide-y divide-border">
@@ -255,7 +283,11 @@ function TenancyDetailPage() {
                                   </span>
                                   {/* A void is an EVENT, not a deletion. The row
                                       stays visible with its allocations intact. */}
-                                  {voided ? <Pill tone="overdue">Voided</Pill> : null}
+                                  {voided ? (
+                                    <Pill tone="overdue">Voided</Pill>
+                                  ) : (
+                                    <Pill tone="paid">Payment received</Pill>
+                                  )}
                                 </div>
                                 <div className="text-xs text-muted-foreground">
                                   {formatDate(payment["receivedOn"] as string)} ·{" "}

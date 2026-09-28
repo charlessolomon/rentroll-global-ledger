@@ -37,7 +37,7 @@ export interface StatutoryDeadline {
   key: string;
   label: string;
   days: number;
-  from: "signing" | "move_out" | "due_date";
+  from: "signing" | "move_in" | "move_out" | "due_date";
 }
 
 export interface Jurisdiction {
@@ -125,7 +125,10 @@ export type Permission =
   | "fee_rules.edit"
   | "org.settings"
   | "ai.use"
-  | "audit.view";
+  | "audit.view"
+  | "sale.view"
+  | "sale.create"
+  | "sale.approve";
 
 export interface Role {
   key: RoleKey;

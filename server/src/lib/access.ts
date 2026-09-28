@@ -48,6 +48,9 @@ export const PERMISSIONS = [
   "org.settings",
   "ai.use",
   "audit.view",
+  "sale.view",
+  "sale.create",
+  "sale.approve",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

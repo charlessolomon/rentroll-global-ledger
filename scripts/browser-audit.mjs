@@ -40,6 +40,7 @@ const STATIC_PAGES = [
   ["new tenancy", "/app/tenancies/new"],
   ["money", "/app/money"],
   ["accounting", "/app/accounting"],
+  ["sales", "/app/sales"],
   ["applications", "/app/applications"],
   ["maintenance", "/app/maintenance"],
   ["vendors", "/app/maintenance/vendors"],

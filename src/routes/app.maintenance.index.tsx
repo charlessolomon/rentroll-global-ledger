@@ -16,11 +16,13 @@ import { QueryState, TableSkeleton } from "@/components/kit/QueryState";
 import { useVendors, useWorkOrders, type WorkOrderStatus } from "@/lib/queries";
 import { formatDate } from "@/lib/portfolio";
 import { formatDecimal } from "@/lib/money";
+import { useCan } from "@/lib/session-context";
+import { LogWorkOrderDialog } from "@/components/operations/LogWorkOrderDialog";
 
 export const Route = createFileRoute("/app/maintenance/")({
   head: () => ({
     meta: [
-      { title: "Maintenance | Rentroll" },
+      { title: "Work Orders | Rentroll" },
       {
         name: "description",
         content: "Work orders by urgency, assigned vendors and close-out evidence.",
@@ -42,12 +44,15 @@ function MaintenancePage() {
   const { data, isLoading, error, refetch } = useWorkOrders(status === "all" ? undefined : status);
   const { data: vendorData } = useVendors();
 
+  const canCloseWork = useCan("workorder.close");
+  const canViewTenancies = useCan("tenancy.view");
+  const canLog = canCloseWork && canViewTenancies;
   const workOrders = data?.workOrders ?? [];
   const vendors = vendorData?.vendors ?? [];
 
   return (
     <AppShell
-      title="Maintenance"
+      title="Work Orders"
       subtitle={isLoading ? "Loading…" : `${workOrders.length} work orders in your scope`}
       actions={
         <>
@@ -64,6 +69,7 @@ function MaintenancePage() {
             </SelectContent>
           </Select>
 
+          {canLog ? <LogWorkOrderDialog /> : null}
           <Button asChild variant="outline" size="sm">
             <Link to="/app/maintenance/vendors">
               <HardHat className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Vendors
@@ -104,6 +110,9 @@ function MaintenancePage() {
                         <Pill tone={URGENCY_TONE[order["urgency"] as string] ?? "muted"}>
                           {order["urgency"] as string}
                         </Pill>
+                        <span className="text-xs text-muted-foreground">
+                          via {INTAKE_LABEL[order["intakeChannel"] as string] ?? "staff"}
+                        </span>
                       </div>
                       <h3 className="mt-1 truncate font-medium">{order["title"] as string}</h3>
                       <p className="truncate text-xs text-muted-foreground">
@@ -119,6 +128,11 @@ function MaintenancePage() {
                       <div className="mt-1 text-xs text-muted-foreground">
                         {formatDate(String(order["reportedOn"]).slice(0, 10))}
                       </div>
+                      {order["completedOn"] ? (
+                        <div className="text-xs text-paid">
+                          Completed {formatDate(String(order["completedOn"]))}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
 
@@ -176,6 +190,15 @@ function MaintenancePage() {
     </AppShell>
   );
 }
+
+export const INTAKE_LABEL: Record<string, string> = {
+  tenant_app: "tenant app",
+  phone: "phone",
+  whatsapp: "WhatsApp",
+  email: "email",
+  walk_in: "walk-in",
+  staff: "staff",
+};
 
 /** Shared with the work-order detail route so both read the same. */
 export const WO_STATUS: Record<string, { label: string; tone: "paid" | "due" | "muted" }> = {

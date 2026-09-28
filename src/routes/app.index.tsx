@@ -98,7 +98,7 @@ function Dashboard() {
 
           {showMoney ? (
             <>
-              <StatTile label="Collected this month" footnote="Cash received, not voided">
+              <StatTile label="Collected this month" footnote="Payment received">
                 <CollectedThisMonth rows={data?.collectedThisMonth ?? []} />
               </StatTile>
               <StatTile

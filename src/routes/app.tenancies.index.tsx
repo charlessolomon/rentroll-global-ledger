@@ -1,10 +1,12 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
 import { FileSignature, Search } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { CurrencyStack } from "@/components/kit/Money";
 import { EmptyState } from "@/components/kit/Layout";
 import { Pill } from "@/components/kit/Pill";
+import { DensityToggle, SortableHead } from "@/components/kit/TableTools";
+import { useRowNavigation, useTableDensity, useTableSort } from "@/lib/table-tools";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -30,7 +32,7 @@ import { CYCLE_LABEL, formatDecimal } from "@/lib/money";
 export const Route = createFileRoute("/app/tenancies/")({
   head: () => ({
     meta: [
-      { title: "Tenancies | Rentroll" },
+      { title: "Lease Management | Rentroll" },
       {
         name: "description",
         content:
@@ -74,9 +76,30 @@ function TenanciesPage() {
     return matchesQuery && matchesStatus;
   });
 
+  const sortAccessors = useMemo(
+    () => ({
+      tenant: (t: (typeof tenancies)[number]) => t.tenantName,
+      property: (t: (typeof tenancies)[number]) => `${t.propertyName} ${t.unitLabel}`,
+      rent: (t: (typeof tenancies)[number]) => Number(t.rent.amount),
+      balance: (t: (typeof tenancies)[number]) => Number(t.outstanding.amount),
+      ends: (t: (typeof tenancies)[number]) => t.daysRemaining,
+      registration: (t: (typeof tenancies)[number]) => t.registrationStatus ?? "",
+    }),
+    [],
+  );
+
+  const { sorted, sort, toggle } = useTableSort(filtered, sortAccessors);
+  const { density, setDensity, rowClass } = useTableDensity("tenancies");
+  const navigate = useNavigate();
+  const { containerProps, rowProps } = useRowNavigation({
+    rows: sorted,
+    onOpen: (tenancy) =>
+      void navigate({ to: "/app/tenancies/$tenancyId", params: { tenancyId: tenancy.id } }),
+  });
+
   return (
     <AppShell
-      title="Tenancies"
+      title="Lease Management"
       subtitle={isLoading ? "Loading…" : `${tenancies.length} in your scope`}
     >
       <div className="mb-5 flex flex-wrap items-center gap-3">
@@ -122,22 +145,41 @@ function TenanciesPage() {
           />
         }
       >
-        <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-plate">
-          <Table>
+        <div className="mb-2 flex justify-end">
+          <DensityToggle density={density} onChange={setDensity} />
+        </div>
+
+        <div
+          className="overflow-x-auto rounded-xl border border-border bg-card shadow-plate"
+          {...containerProps}
+        >
+          <Table className={rowClass}>
             <TableHeader>
               <TableRow>
-                <TableHead>Tenant</TableHead>
-                <TableHead>Property</TableHead>
-                <TableHead className="text-right">Rent</TableHead>
+                <SortableHead sortKey="tenant" sort={sort} onToggle={toggle}>
+                  Tenant
+                </SortableHead>
+                <SortableHead sortKey="property" sort={sort} onToggle={toggle}>
+                  Property
+                </SortableHead>
+                <SortableHead sortKey="rent" sort={sort} onToggle={toggle} align="right">
+                  Rent
+                </SortableHead>
                 <TableHead className="w-[10rem]">Term</TableHead>
-                <TableHead className="text-right">Balance</TableHead>
-                <TableHead>Term ends</TableHead>
-                <TableHead>Registration</TableHead>
+                <SortableHead sortKey="balance" sort={sort} onToggle={toggle} align="right">
+                  Balance
+                </SortableHead>
+                <SortableHead sortKey="ends" sort={sort} onToggle={toggle}>
+                  Term ends
+                </SortableHead>
+                <SortableHead sortKey="registration" sort={sort} onToggle={toggle}>
+                  Registration
+                </SortableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((tenancy) => (
-                <TableRow key={tenancy.id} className="cursor-pointer">
+              {sorted.map((tenancy, rowIndex) => (
+                <TableRow key={tenancy.id} {...rowProps(rowIndex)}>
                   <TableCell>
                     <Link
                       to="/app/tenancies/$tenancyId"

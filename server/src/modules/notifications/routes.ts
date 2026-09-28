@@ -244,7 +244,9 @@ export async function notificationRoutes(fastify: FastifyInstance): Promise<void
           queued: row?.queued ?? 0,
           failed: row?.failed ?? 0,
           sentToday: row?.sent_today ?? 0,
-          oldestQueuedAt: row?.oldest_queued_at ?? null,
+          oldestQueuedAt: row?.oldest_queued_at
+            ? new Date(row.oldest_queued_at).toISOString()
+            : null,
         };
       });
     },

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ArrowLeft, Camera, Check, CircleAlert, Lock, X } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell/AppShell";
+import { TenantSubmissionPanel } from "@/components/inspections/TenantSubmissionPanel";
 import { PhotoCapture } from "@/components/kit/PhotoCapture";
 import { Pill } from "@/components/kit/Pill";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,9 @@ function InspectionPage() {
   const failed = checklist.filter((item) => item.ok === false);
   const undocumented = failed.filter((item) => !item.photoPath);
   const outstanding = checklist.length - answered;
+  const needsSubmission =
+    (inspection?.kind === "move_in" || inspection?.kind === "move_out") &&
+    !inspection?.submission?.submittedAt;
 
   const [note, setNote] = useState<string | null>(null);
 
@@ -67,7 +71,7 @@ function InspectionPage() {
           className="focus-ringed inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden />
-          All inspections
+          All move-in/move-out inspections
         </Link>
       </div>
 
@@ -111,6 +115,10 @@ function InspectionPage() {
                 className="mt-3 h-2"
               />
             </section>
+
+            {inspection.kind === "move_in" || inspection.kind === "move_out" ? (
+              <TenantSubmissionPanel inspection={inspection} canRecord />
+            ) : null}
 
             <ul className="space-y-3">
               {checklist.map((item) => (
@@ -160,6 +168,13 @@ function InspectionPage() {
                   </p>
                 ) : null}
 
+                {needsSubmission ? (
+                  <p className="mb-3 flex items-start gap-2 text-sm text-overdue">
+                    <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                    The tenant&apos;s condition form and photos are required before completing.
+                  </p>
+                ) : null}
+
                 {undocumented.length > 0 ? (
                   <p className="mb-3 flex items-start gap-2 text-sm text-overdue">
                     <Camera className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -171,7 +186,12 @@ function InspectionPage() {
 
                 <Button
                   className="h-11 w-full sm:w-auto"
-                  disabled={outstanding > 0 || undocumented.length > 0 || complete.isPending}
+                  disabled={
+                    outstanding > 0 ||
+                    undocumented.length > 0 ||
+                    needsSubmission ||
+                    complete.isPending
+                  }
                   onClick={() =>
                     complete.mutate(
                       { inspectionId, ...(note !== null ? { note } : {}) },
