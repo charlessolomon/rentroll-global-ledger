@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Mail, Phone, Wrench } from "lucide-react";
+import { Mail, Phone, ShieldCheck, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,7 +14,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Pill, WorkOrderStatusPill } from "@/components/kit/Pill";
 import { StatTile } from "@/components/kit/Layout";
 import { useCan } from "@/lib/session-context";
-import { useUpdateVendor, useVendor } from "@/lib/queries";
+import { useOrderVendorScreening, useUpdateVendor, useVendor } from "@/lib/queries";
 import { formatDecimal } from "@/lib/money";
 import { formatDate } from "@/lib/portfolio";
 import { describeApiError } from "@/lib/form-errors";
@@ -45,6 +45,8 @@ export function VendorSheet({
   const canEdit = useCan("workorder.close");
   const { data, isLoading } = useVendor(vendorId ?? undefined);
   const update = useUpdateVendor();
+  const orderScreening = useOrderVendorScreening();
+  const canScreen = useCan("workorder.close");
 
   const vendor = data?.vendor;
   const jobs = data?.jobs ?? [];
@@ -96,6 +98,40 @@ export function VendorSheet({
                   </Button>
                 ) : null}
               </div>
+
+              {canScreen && vendor.email ? (
+                <div className="rounded-lg border border-border p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">Background check</div>
+                      <p className="text-xs text-muted-foreground">
+                        Checkr invites {vendor.name} directly. Employment purpose.
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={orderScreening.isPending}
+                      onClick={() =>
+                        orderScreening.mutate(
+                          { vendorId: vendor.id },
+                          {
+                            onSuccess: (result) =>
+                              toast.success(`Background check ordered with ${result.provider}.`),
+                            onError: (cause) =>
+                              toast.error("The check was not ordered", {
+                                description: describeApiError(cause),
+                              }),
+                          },
+                        )
+                      }
+                    >
+                      <ShieldCheck className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                      {orderScreening.isPending ? "Ordering…" : "Run a check"}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
 
               <div className="grid grid-cols-2 gap-3">
                 <StatTile

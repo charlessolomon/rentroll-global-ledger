@@ -21,6 +21,7 @@ import {
 import { RentrollWordmark } from "@/components/brand/Brand";
 import { useSession } from "@/lib/session-context";
 import { can } from "@/lib/permissions";
+import { usePlatformStatus } from "@/lib/queries";
 import type { Permission, RoleKey } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -111,6 +112,7 @@ export function AppSidebar({
   onNavigate?: () => void;
 }) {
   const { session, organisation } = useSession();
+  const platform = usePlatformStatus();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const roleKey = session?.membership.roleKey;
 
@@ -157,6 +159,23 @@ export function AppSidebar({
             </ul>
           </>
         )}
+
+        {platform.data?.platformAdmin ? (
+          <>
+            <SectionLabel className="mt-6">Platform</SectionLabel>
+            <ul className="space-y-0.5">
+              <NavLink
+                item={{
+                  to: "/app/platform",
+                  label: "Organisations",
+                  icon: Landmark,
+                  permission: "property.view",
+                }}
+                active={isActive("/app/platform")}
+              />
+            </ul>
+          </>
+        ) : null}
 
         {visible(ADMIN).length > 0 && (
           <>

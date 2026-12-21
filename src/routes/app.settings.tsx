@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { InboundEmailPanel } from "@/components/settings/InboundEmailPanel";
+import { IntegrationsPanel } from "@/components/settings/IntegrationsPanel";
 import { PaymentGatewayPanel } from "@/components/settings/PaymentGatewayPanel";
 import {
   useAiSettings,
@@ -127,6 +128,7 @@ function SettingsPage() {
               <TabsTrigger value="ai">AI</TabsTrigger>
               <TabsTrigger value="jurisdictions">Jurisdictions</TabsTrigger>
               <TabsTrigger value="inbox">Application inbox</TabsTrigger>
+              <TabsTrigger value="integrations">Connected services</TabsTrigger>
             </TabsList>
           </div>
 
@@ -150,6 +152,9 @@ function SettingsPage() {
           </TabsContent>
           <TabsContent value="inbox" className="mt-5">
             <InboundEmailPanel />
+          </TabsContent>
+          <TabsContent value="integrations" className="mt-5">
+            <IntegrationsPanel />
           </TabsContent>
         </Tabs>
       )}

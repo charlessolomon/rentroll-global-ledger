@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { BackgroundCheckControl } from "@/components/applications/BackgroundCheck";
+import { ScreeningPanel } from "@/components/applications/ScreeningPanel";
 import { EmptyState, SectionHeading } from "@/components/kit/Layout";
 import { MoneyText, RentText } from "@/components/kit/Money";
 import { Pill } from "@/components/kit/Pill";
@@ -334,6 +335,12 @@ function ApplicationDetail() {
 
               {/* US jurisdictions only — the component returns null elsewhere,
                   so a Lagos agency never sees an FCRA screen. */}
+              <ScreeningPanel
+                applicationId={applicationId}
+                canReview={canReview}
+                screeningEnabled={Boolean(jurisdiction?.rule?.screeningEnabled)}
+              />
+
               <AdverseActionPanel
                 applicationId={applicationId}
                 propertyId={application.propertyId}

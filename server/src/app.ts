@@ -41,6 +41,8 @@ import { privacyRoutes } from "./modules/privacy/routes.js";
 import { paymentRoutes, paymentWebhookRoutes } from "./modules/payments/routes.js";
 import { salesRoutes } from "./modules/sales/routes.js";
 import { intakeRoutes } from "./modules/intake/routes.js";
+import { platformRoutes } from "./modules/platform/routes.js";
+import { screeningRoutes, screeningWebhookRoutes } from "./modules/screening/routes.js";
 import { datesToIso } from "./lib/serialise-dates.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -220,11 +222,14 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(paymentRoutes, { prefix: "/v1" });
   await app.register(salesRoutes, { prefix: "/v1" });
   await app.register(intakeRoutes, { prefix: "/v1" });
+  await app.register(platformRoutes, { prefix: "/v1" });
+  await app.register(screeningRoutes, { prefix: "/v1" });
 
   // Registered WITHOUT the /v1 prefix and as its own plugin: it overrides the
   // JSON parser to keep the raw body for signature verification, and that
   // override must not leak into any other route.
   await app.register(paymentWebhookRoutes);
+  await app.register(screeningWebhookRoutes);
 
   return app;
 }

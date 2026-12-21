@@ -129,6 +129,22 @@ const schema = z
     /** Where a payer is returned after paying. The frontend's own origin. */
     PAYMENT_RETURN_URL: z.string().url().optional(),
 
+    PLAID_CLIENT_ID: z.string().min(10).optional(),
+    PLAID_SECRET: z.string().min(10).optional(),
+    PLAID_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
+
+    CHECKR_API_KEY: z.string().min(10).optional(),
+    CHECKR_WEBHOOK_SECRET: z.string().min(10).optional(),
+    CHECKR_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
+    CHECKR_TENANT_SCREENING_APPROVED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+
+    RENTPREP_API_KEY: z.string().min(10).optional(),
+    RENTPREP_BASE_URL: z.string().url().optional(),
+    RENTPREP_WEBHOOK_SECRET: z.string().min(10).optional(),
+
     SMILE_PARTNER_ID: z.string().min(3).optional(),
     SMILE_API_KEY: z.string().min(20).optional(),
     /**
@@ -192,8 +208,76 @@ const schema = z
       raw.SMILE_ENVIRONMENT === "production"
         ? "https://api.smileidentity.com/v1"
         : "https://testapi.smileidentity.com/v1",
+    plaidBaseUrl:
+      raw.PLAID_ENVIRONMENT === "production"
+        ? "https://production.plaid.com"
+        : "https://sandbox.plaid.com",
+    checkrBaseUrl:
+      raw.CHECKR_ENVIRONMENT === "production"
+        ? "https://api.checkr.com/v1"
+        : "https://api.checkr-staging.com/v1",
   }))
   .superRefine((config, ctx) => {
+    if (Boolean(config.PLAID_CLIENT_ID) !== Boolean(config.PLAID_SECRET)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["PLAID_CLIENT_ID"],
+        message: "PLAID_CLIENT_ID and PLAID_SECRET must be set together.",
+      });
+    }
+
+    if (config.CHECKR_API_KEY && !config.CHECKR_WEBHOOK_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CHECKR_WEBHOOK_SECRET"],
+        message:
+          "CHECKR_WEBHOOK_SECRET is required with CHECKR_API_KEY. Checkr reports complete " +
+          "asynchronously, and an unverified webhook is an open door to forged report results.",
+      });
+    }
+
+    if (config.CHECKR_TENANT_SCREENING_APPROVED && !config.CHECKR_API_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CHECKR_TENANT_SCREENING_APPROVED"],
+        message: "CHECKR_TENANT_SCREENING_APPROVED is set but CHECKR_API_KEY is not.",
+      });
+    }
+
+    if (config.RENTPREP_API_KEY && !config.RENTPREP_BASE_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["RENTPREP_BASE_URL"],
+        message:
+          "RENTPREP_BASE_URL is required with RENTPREP_API_KEY. RentPrep's endpoint is " +
+          "partner-specific and has no safe default.",
+      });
+    }
+
+    if (
+      config.isProduction &&
+      config.PLAID_CLIENT_ID &&
+      config.PLAID_ENVIRONMENT !== "production"
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["PLAID_ENVIRONMENT"],
+        message: "Plaid is configured in production with PLAID_ENVIRONMENT=sandbox.",
+      });
+    }
+
+    if (
+      config.isProduction &&
+      config.CHECKR_API_KEY &&
+      config.CHECKR_ENVIRONMENT !== "production"
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CHECKR_ENVIRONMENT"],
+        message: "Checkr is configured in production with CHECKR_ENVIRONMENT=sandbox.",
+      });
+    }
+
     if (config.isProduction && config.corsAllowedOrigins.includes("*")) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

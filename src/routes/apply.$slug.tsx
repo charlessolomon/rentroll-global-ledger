@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { IncomeVerification } from "@/components/apply/IncomeVerification";
 import { Pill } from "@/components/kit/Pill";
 import { publicFetch, ApiError } from "@/lib/api-client";
 import { formatDecimal } from "@/lib/money";
@@ -61,6 +62,7 @@ interface PropertyPayload {
     applicationFeeMode: "none" | "fixed" | "custom";
     applicationFee: { amount: string; currency: "NGN" | "USD" } | null;
     identityVerificationEnabled: boolean;
+    incomeVerificationEnabled: boolean;
     screeningEnabled: boolean;
   };
   organisation: {
@@ -559,6 +561,17 @@ function PublicApplication() {
                 className="h-11"
               />
             </Field>
+            {property?.incomeVerificationEnabled && draft ? (
+              <IncomeVerification
+                applicationId={draft.applicationId}
+                resumeToken={draft.resumeToken}
+                onVerified={(amount, employer) => {
+                  set("monthlyIncome", amount);
+                  if (employer) set("employer", employer);
+                }}
+              />
+            ) : null}
+
             <Field id="monthlyIncome" label="Monthly income">
               <Input
                 id="monthlyIncome"

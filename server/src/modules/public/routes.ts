@@ -6,6 +6,7 @@ import { contextFrom } from "../../lib/request-context.js";
 import { badRequest, forbidden, notFound, unprocessable } from "../../lib/errors.js";
 import { env } from "../../env.js";
 import { notificationProvider } from "../../lib/notify.js";
+import { incomeProviderConfigured, incomeVerificationSupported } from "../../lib/income.js";
 import {
   CODE_TTL_MINUTES,
   MAX_ATTEMPTS,
@@ -112,9 +113,11 @@ export async function publicRoutes(fastify: FastifyInstance): Promise<void> {
                    -- The identity step only appears where the jurisdiction says
                    -- it applies. A Texas applicant is never asked for a NIN.
                    r.identity_verification_enabled,
-                   r.screening_enabled
+                   r.screening_enabled,
+                   j.country::text as country
             from public.properties p
             join public.organisations o on o.id = p.organisation_id
+            join public.jurisdictions j on j.code = p.jurisdiction_code
             cross join lateral public.jurisdiction_rule_at(p.jurisdiction_code, current_date) r
             where p.application_slug = $1 and p.archived_at is null
             `,
@@ -153,6 +156,8 @@ export async function publicRoutes(fastify: FastifyInstance): Promise<void> {
                 : null,
               identityVerificationEnabled: row.identity_verification_enabled ?? false,
               screeningEnabled: row.screening_enabled ?? false,
+              incomeVerificationEnabled:
+                incomeVerificationSupported(row.country) && incomeProviderConfigured(),
             },
             organisation: {
               name: row.org_name,

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { apiFetch, ApiError } from "@/lib/api-client";
+import { apiFetch, ApiError, publicFetch } from "@/lib/api-client";
 import { useSession } from "@/lib/session-context";
 import type { RentTimelineSegment } from "@/components/kit/RentTimeline";
 import type { ReceiptData } from "@/components/kit/Receipt";
@@ -3860,5 +3860,268 @@ export function useRotateInboundEmail() {
     onSuccess: () => {
       if (orgId) void queryClient.invalidateQueries({ queryKey: ["org", orgId, "inbound-email"] });
     },
+  });
+}
+
+export type ScreeningStatus = "requested" | "pending" | "complete" | "cancelled" | "error";
+export type ScreeningOutcome = "clear" | "consider" | "not_available";
+
+export interface ReportingAgency {
+  name: string;
+  contact: string;
+}
+
+export interface ScreeningRow {
+  id: string;
+  provider: string;
+  purpose: "tenant" | "employment";
+  status: ScreeningStatus;
+  result: ScreeningOutcome | null;
+  providerUrl: string | null;
+  reportReference: string | null;
+  requestedAt: string;
+  completedAt: string | null;
+  lastError: string | null;
+  requestedByName: string | null;
+  agency: ReportingAgency;
+}
+
+export interface IncomeVerificationRow {
+  id: string;
+  provider: string;
+  status: "pending" | "verified" | "unavailable" | "error";
+  amount: Money | null;
+  cadence: "monthly" | "annual" | null;
+  employerName: string | null;
+  confidence: string | null;
+  checkedAt: string | null;
+  consentGiven: boolean;
+  lastError: string | null;
+}
+
+export function useApplicationScreening(applicationId: string | undefined) {
+  const { session } = useSession();
+  return useOrgQuery<{ screenings: ScreeningRow[]; income: IncomeVerificationRow[] }>(
+    ["org", session?.organisationId ?? "", "screening", applicationId ?? ""],
+    (orgId) => `/v1/organisations/${orgId}/applications/${applicationId}/screening`,
+    { enabled: Boolean(applicationId) },
+  );
+}
+
+export function useOrderScreening() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; provider: string; status: string; providerUrl: string | null },
+    ApiError,
+    { applicationId: string; packageKey?: string }
+  >({
+    mutationFn: ({ applicationId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/applications/${applicationId}/screening`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      void queryClient.invalidateQueries({
+        queryKey: ["org", orgId, "screening", variables.applicationId],
+      });
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "application"] });
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "applications"] });
+    },
+  });
+}
+
+export function useOrderVendorScreening() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; provider: string; status: string; providerUrl: string | null },
+    ApiError,
+    { vendorId: string; packageKey?: string }
+  >({
+    mutationFn: ({ vendorId, ...body }) =>
+      apiFetch(`/v1/organisations/${orgId}/vendors/${vendorId}/screening`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      if (orgId) void queryClient.invalidateQueries({ queryKey: opsKeys.vendors(orgId) });
+    },
+  });
+}
+
+export function useRefreshScreening() {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { status: string; result: string | null },
+    ApiError,
+    { screeningId: string; applicationId?: string }
+  >({
+    mutationFn: ({ screeningId }) =>
+      apiFetch(`/v1/organisations/${orgId}/screening/${screeningId}/refresh`, { method: "POST" }),
+    onSuccess: (_result, variables) => {
+      if (!orgId) return;
+      if (variables.applicationId) {
+        void queryClient.invalidateQueries({
+          queryKey: ["org", orgId, "screening", variables.applicationId],
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: ["org", orgId, "application"] });
+    },
+  });
+}
+
+export interface ProviderStatus {
+  screening: Array<{
+    key: string;
+    name: string;
+    configured: boolean;
+    purposes: string[];
+    environment: string | null;
+    note: string | null;
+  }>;
+  income: {
+    configured: boolean;
+    provider: string;
+    environment: string;
+    note: string | null;
+  };
+  messaging: {
+    smsConfigured: boolean;
+    whatsappConfigured: boolean;
+    emailConfigured: boolean;
+    note: string | null;
+  };
+}
+
+export function useProviderStatus() {
+  const { session } = useSession();
+  return useOrgQuery<ProviderStatus>(
+    ["org", session?.organisationId ?? "", "providers"],
+    (orgId) => `/v1/organisations/${orgId}/providers`,
+  );
+}
+
+export interface PlatformOrganisation {
+  id: string;
+  slug: string;
+  name: string;
+  legalName: string;
+  country: "NG" | "US";
+  reportingCurrency: "NGN" | "USD";
+  supportEmail: string | null;
+  supportPhone: string | null;
+  jurisdictions: string[];
+  memberCount: number;
+  propertyCount: number;
+  tenancyCount: number;
+  licenceExpiresOn: string | null;
+  licenceNumber: string | null;
+  archivedAt: string | null;
+  createdAt: string;
+}
+
+export function usePlatformStatus() {
+  const { session } = useSession();
+  return useQuery<{ platformAdmin: boolean }, ApiError>({
+    queryKey: ["platform", "me", session?.organisationId ?? ""],
+    queryFn: () => apiFetch("/v1/platform/me"),
+    enabled: Boolean(session),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function usePlatformOrganisations(enabled: boolean) {
+  return useQuery<{ organisations: PlatformOrganisation[] }, ApiError>({
+    queryKey: ["platform", "organisations"],
+    queryFn: () => apiFetch("/v1/platform/organisations"),
+    enabled,
+  });
+}
+
+export interface PlatformAuditEntry {
+  id: string;
+  action: string;
+  detail: Record<string, unknown>;
+  occurredAt: string;
+  organisationId: string | null;
+  organisationName: string | null;
+  actorName: string | null;
+}
+
+export function usePlatformAudit(enabled: boolean) {
+  return useQuery<{ entries: PlatformAuditEntry[] }, ApiError>({
+    queryKey: ["platform", "audit"],
+    queryFn: () => apiFetch("/v1/platform/audit?limit=50"),
+    enabled,
+  });
+}
+
+export interface CreateOrganisationInput {
+  name: string;
+  legalName?: string;
+  slug?: string;
+  country: "NG" | "US";
+  reportingCurrency: "NGN" | "USD";
+  jurisdictions: string[];
+  supportEmail?: string;
+  supportPhone?: string;
+  adminName: string;
+  adminEmail: string;
+}
+
+export function useCreateOrganisation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    { organisationId: string; slug: string; adminUserId: string; invitationSent: boolean },
+    ApiError,
+    CreateOrganisationInput
+  >({
+    mutationFn: (body) => apiFetch("/v1/platform/organisations", { method: "POST", body }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["platform", "organisations"] });
+      void queryClient.invalidateQueries({ queryKey: ["platform", "audit"] });
+    },
+  });
+}
+
+export function useIncomeLinkToken() {
+  return useMutation<
+    { linkToken: string; expiresAt: string; provider: string },
+    ApiError,
+    { applicationId: string; resumeToken: string }
+  >({
+    mutationFn: ({ applicationId, resumeToken }) =>
+      publicFetch(`/v1/public/applications/${applicationId}/income/link`, {
+        method: "POST",
+        body: { resumeToken },
+      }),
+  });
+}
+
+export function useExchangeIncomeToken() {
+  return useMutation<
+    {
+      status: string;
+      amount: string | null;
+      currency: string | null;
+      employerName: string | null;
+    },
+    ApiError,
+    { applicationId: string; resumeToken: string; publicToken: string }
+  >({
+    mutationFn: ({ applicationId, resumeToken, publicToken }) =>
+      publicFetch(`/v1/public/applications/${applicationId}/income/exchange`, {
+        method: "POST",
+        body: { resumeToken, publicToken, consentGiven: true },
+      }),
   });
 }

@@ -145,3 +145,75 @@ describe("the rules that predate this suite", () => {
     ).toThrow(/loopback/);
   });
 });
+
+describe("screening and income provider configuration", () => {
+  const plaid = { PLAID_CLIENT_ID: "client-id-value", PLAID_SECRET: "plaid-secret-value" };
+  const checkr = {
+    CHECKR_API_KEY: "checkr-api-key-value",
+    CHECKR_WEBHOOK_SECRET: "checkr-webhook-secret",
+  };
+
+  it("refuses a Plaid client id with no secret", () => {
+    expect(() => loadEnv({ ...base, PLAID_CLIENT_ID: "client-id-value" })).toThrow(/PLAID_SECRET/);
+  });
+
+  it("refuses a Plaid secret with no client id", () => {
+    expect(() => loadEnv({ ...base, PLAID_SECRET: "plaid-secret-value" })).toThrow(
+      /PLAID_CLIENT_ID/,
+    );
+  });
+
+  it("accepts the pair", () => {
+    expect(loadEnv({ ...base, ...plaid }).PLAID_ENVIRONMENT).toBe("sandbox");
+  });
+
+  it("refuses Checkr with no webhook secret, because an unsigned result is forgeable", () => {
+    expect(() => loadEnv({ ...base, CHECKR_API_KEY: "checkr-api-key-value" })).toThrow(
+      /CHECKR_WEBHOOK_SECRET/,
+    );
+  });
+
+  it("defaults Checkr to employment purpose only", () => {
+    expect(loadEnv({ ...base, ...checkr }).CHECKR_TENANT_SCREENING_APPROVED).toBe(false);
+  });
+
+  it("allows tenant screening only when explicitly declared", () => {
+    const config = loadEnv({ ...base, ...checkr, CHECKR_TENANT_SCREENING_APPROVED: "true" });
+    expect(config.CHECKR_TENANT_SCREENING_APPROVED).toBe(true);
+  });
+
+  it("refuses the tenant-screening declaration with no Checkr account", () => {
+    expect(() => loadEnv({ ...base, CHECKR_TENANT_SCREENING_APPROVED: "true" })).toThrow(
+      /CHECKR_API_KEY/,
+    );
+  });
+
+  it("refuses RentPrep with no base url, because its endpoint is partner-specific", () => {
+    expect(() => loadEnv({ ...base, RENTPREP_API_KEY: "rentprep-api-key" })).toThrow(
+      /RENTPREP_BASE_URL/,
+    );
+  });
+
+  it("refuses a production boot pointed at a provider sandbox", () => {
+    expect(() => loadEnv({ ...production, ...plaid })).toThrow(/PLAID_ENVIRONMENT/);
+    expect(() => loadEnv({ ...production, ...checkr })).toThrow(/CHECKR_ENVIRONMENT/);
+  });
+
+  it("accepts production when both are pointed at production", () => {
+    const config = loadEnv({
+      ...production,
+      ...plaid,
+      ...checkr,
+      PLAID_ENVIRONMENT: "production",
+      CHECKR_ENVIRONMENT: "production",
+    });
+    expect(config.plaidBaseUrl).toBe("https://production.plaid.com");
+    expect(config.checkrBaseUrl).toBe("https://api.checkr.com/v1");
+  });
+
+  it("points at the sandboxes by default", () => {
+    const config = loadEnv({ ...base, ...plaid, ...checkr });
+    expect(config.plaidBaseUrl).toBe("https://sandbox.plaid.com");
+    expect(config.checkrBaseUrl).toBe("https://api.checkr-staging.com/v1");
+  });
+});
