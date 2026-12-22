@@ -1,14 +1,25 @@
-import { createHash } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  timingSafeEqual,
+  verify as verifySignature,
+} from "node:crypto";
 import { env } from "../env.js";
-import { badRequest, internal } from "./errors.js";
+import { badRequest, internal, unprocessable } from "./errors.js";
 
 export type IncomeStatus = "pending" | "verified" | "unavailable" | "error";
 export type IncomeCadence = "monthly" | "annual";
+export type IncomeProviderKey = "plaid" | "mock";
+
+export const DEFAULT_DAYS_REQUESTED = 365;
+
+const DAYS_IN_MONTH = 30.44;
 
 export interface IncomeLinkSession {
   linkToken: string;
   expiresAt: string;
   provider: string;
+  daysRequested: number;
 }
 
 export interface IncomeVerificationResult {
@@ -20,19 +31,25 @@ export interface IncomeVerificationResult {
   cadence: IncomeCadence | null;
   employerName: string | null;
   confidence: string | null;
+  daysRequested: number;
   checkedAt: string;
   unavailableReason?: string;
 }
 
 export interface IncomeProvider {
   readonly name: string;
+  readonly key: IncomeProviderKey;
+  ensureUser(input: { clientUserId: string; existingUserId: string | null }): Promise<string>;
   createLinkSession(input: {
-    partyId: string;
-    applicationId: string;
-    legalName: string;
+    providerUserId: string;
+    daysRequested?: number | undefined;
+    webhookUrl?: string | undefined;
     redirectUri?: string | undefined;
   }): Promise<IncomeLinkSession>;
-  verify(publicToken: string): Promise<IncomeVerificationResult>;
+  fetchIncome(input: {
+    providerUserId: string;
+    daysRequested?: number | undefined;
+  }): Promise<IncomeVerificationResult>;
 }
 
 const PLAID_COUNTRIES = ["US"] as const;
@@ -41,13 +58,58 @@ export function incomeVerificationSupported(countryCode: string | null | undefin
   return (PLAID_COUNTRIES as readonly string[]).includes(String(countryCode ?? "").toUpperCase());
 }
 
-function decimalFromNumber(value: unknown): string | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
-  return value.toFixed(2);
+export interface BankIncomeSource {
+  income_description?: string;
+  total_amount?: number;
+  pay_frequency?: string;
+  income_category?: string;
+  start_date?: string;
+  end_date?: string;
+}
+
+export function spanInDays(
+  startDate: string | undefined,
+  endDate: string | undefined,
+  fallbackDays: number,
+): number {
+  if (!startDate || !endDate) return fallbackDays;
+  const start = Date.parse(`${startDate}T00:00:00Z`);
+  const end = Date.parse(`${endDate}T00:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return fallbackDays;
+  const days = Math.round((end - start) / 86_400_000) + 1;
+  return days >= 1 ? days : fallbackDays;
+}
+
+export function monthlyFromSource(source: BankIncomeSource, daysRequested: number): string | null {
+  const total = source.total_amount;
+  if (typeof total !== "number" || !Number.isFinite(total) || total <= 0) return null;
+  const days = spanInDays(source.start_date, source.end_date, daysRequested);
+  if (days < 1) return null;
+  return ((total * DAYS_IN_MONTH) / days).toFixed(2);
+}
+
+export function pickPrimarySource(sources: readonly BankIncomeSource[]): BankIncomeSource | null {
+  let best: BankIncomeSource | null = null;
+  for (const source of sources) {
+    const amount = typeof source.total_amount === "number" ? source.total_amount : 0;
+    const bestAmount = typeof best?.total_amount === "number" ? best.total_amount : -1;
+    if (amount > bestAmount) best = source;
+  }
+  return best;
+}
+
+interface BankIncomeReport {
+  bank_income_id?: string;
+  days_requested?: number;
+  bank_income_summary?: {
+    total_amounts?: Array<{ amount?: number; iso_currency_code?: string }>;
+  };
+  items?: Array<{ bank_income_sources?: BankIncomeSource[] }>;
 }
 
 export class PlaidIncomeProvider implements IncomeProvider {
   readonly name = "Plaid";
+  readonly key = "plaid" as const;
 
   constructor(
     private readonly clientId: string,
@@ -65,34 +127,57 @@ export class PlaidIncomeProvider implements IncomeProvider {
 
     const text = await response.text();
     if (!response.ok) {
-      const detail = (() => {
+      const parsed = (() => {
         try {
-          const parsed = JSON.parse(text) as { error_message?: string; error_code?: string };
-          return parsed.error_message ?? parsed.error_code ?? text.slice(0, 300);
+          return JSON.parse(text) as { error_message?: string; error_code?: string };
         } catch {
-          return text.slice(0, 300);
+          return null;
         }
       })();
-      throw internal(`Plaid refused the request (${response.status}).`, detail);
+      throw internal(
+        `Plaid refused the request (${response.status}).`,
+        parsed?.error_message ?? parsed?.error_code ?? text.slice(0, 300),
+      );
     }
     return JSON.parse(text) as T;
   }
 
+  async ensureUser(input: {
+    clientUserId: string;
+    existingUserId: string | null;
+  }): Promise<string> {
+    if (input.existingUserId) return input.existingUserId;
+
+    const created = await this.request<{ user_id?: string; user_token?: string }>("/user/create", {
+      client_user_id: input.clientUserId,
+    });
+
+    const userId = created.user_id ?? created.user_token;
+    if (!userId) throw internal("Plaid created a user but returned no identifier.");
+    return userId;
+  }
+
   async createLinkSession(input: {
-    partyId: string;
-    applicationId: string;
-    legalName: string;
+    providerUserId: string;
+    daysRequested?: number | undefined;
+    webhookUrl?: string | undefined;
     redirectUri?: string | undefined;
   }): Promise<IncomeLinkSession> {
+    const daysRequested = input.daysRequested ?? DEFAULT_DAYS_REQUESTED;
+
     const created = await this.request<{ link_token: string; expiration: string }>(
       "/link/token/create",
       {
-        user: { client_user_id: input.partyId, legal_name: input.legalName },
+        user_id: input.providerUserId,
         client_name: "Rentroll",
         products: ["income_verification"],
-        income_verification: { income_source_types: ["bank"] },
+        income_verification: {
+          income_source_types: ["bank"],
+          bank_income: { days_requested: daysRequested },
+        },
         country_codes: [...PLAID_COUNTRIES],
         language: "en",
+        ...(input.webhookUrl ? { webhook: input.webhookUrl } : {}),
         ...(input.redirectUri ? { redirect_uri: input.redirectUri } : {}),
       },
     );
@@ -101,96 +186,173 @@ export class PlaidIncomeProvider implements IncomeProvider {
       linkToken: created.link_token,
       expiresAt: created.expiration,
       provider: this.name,
+      daysRequested,
     };
   }
 
-  async verify(publicToken: string): Promise<IncomeVerificationResult> {
+  async fetchIncome(input: {
+    providerUserId: string;
+    daysRequested?: number | undefined;
+  }): Promise<IncomeVerificationResult> {
     const checkedAt = new Date().toISOString();
+    const requested = input.daysRequested ?? DEFAULT_DAYS_REQUESTED;
 
-    const exchanged = await this.request<{ access_token: string; item_id: string }>(
-      "/item/public_token/exchange",
-      { public_token: publicToken },
+    const answer = await this.request<{ bank_income?: BankIncomeReport[] }>(
+      "/credit/bank_income/get",
+      { user_id: input.providerUserId, options: { count: 1 } },
     );
 
-    try {
-      const summary = await this.request<{
-        bank_income?: Array<{
-          bank_income_id?: string;
-          bank_income_summary?: {
-            total_amounts?: Array<{ amount?: number; iso_currency_code?: string }>;
-            income_sources_count?: number;
-          };
-          bank_income_sources?: Array<{
-            employer_name?: string;
-            total_amount?: number;
-            iso_currency_code?: string;
-            income_category?: string;
-            pay_frequency?: string;
-          }>;
-        }>;
-      }>("/credit/bank_income/get", {
-        user_token: undefined,
-        access_token: exchanged.access_token,
-      });
+    const report = answer.bank_income?.[0];
+    const sources = (report?.items ?? []).flatMap((item) => item.bank_income_sources ?? []);
+    const source = pickPrimarySource(sources);
+    const daysRequested = report?.days_requested ?? requested;
+    const monthly = source ? monthlyFromSource(source, daysRequested) : null;
+    const currency =
+      (report?.bank_income_summary?.total_amounts?.[0]?.iso_currency_code as "USD") ?? "USD";
 
-      const record = summary.bank_income?.[0];
-      const source = record?.bank_income_sources?.[0];
-      const monthly = decimalFromNumber(source?.total_amount);
-
-      if (!monthly) {
-        return {
-          provider: this.name,
-          providerReference: record?.bank_income_id ?? exchanged.item_id,
-          status: "unavailable",
-          amount: null,
-          currency: null,
-          cadence: null,
-          employerName: source?.employer_name ?? null,
-          confidence: null,
-          checkedAt,
-          unavailableReason:
-            "Plaid connected the account but reported no recognisable income deposits.",
-        };
-      }
-
+    if (!monthly || !source) {
       return {
         provider: this.name,
-        providerReference: record?.bank_income_id ?? exchanged.item_id,
-        status: "verified",
-        amount: monthly,
-        currency: (source?.iso_currency_code as "USD") ?? "USD",
-        cadence: "monthly",
-        employerName: source?.employer_name ?? null,
-        confidence: source?.income_category ?? null,
+        providerReference: report?.bank_income_id ?? null,
+        status: "unavailable",
+        amount: null,
+        currency: null,
+        cadence: null,
+        employerName: source?.income_description ?? null,
+        confidence: null,
+        daysRequested,
         checkedAt,
+        unavailableReason:
+          "Plaid connected the account but reported no recognisable income deposits.",
       };
-    } finally {
-      await this.request("/item/remove", { access_token: exchanged.access_token }).catch(
-        () => undefined,
-      );
     }
+
+    return {
+      provider: this.name,
+      providerReference: report?.bank_income_id ?? null,
+      status: "verified",
+      amount: monthly,
+      currency,
+      cadence: "monthly",
+      employerName: source.income_description ?? null,
+      confidence: source.income_category ?? source.pay_frequency ?? null,
+      daysRequested,
+      checkedAt,
+    };
   }
+
+  async webhookVerificationKey(keyId: string): Promise<Record<string, unknown>> {
+    const answer = await this.request<{ key?: Record<string, unknown> }>(
+      "/webhook_verification_key/get",
+      { key_id: keyId },
+    );
+    if (!answer.key) throw internal("Plaid returned no webhook verification key.");
+    return answer.key;
+  }
+}
+
+function base64UrlToBuffer(value: string): Buffer {
+  return Buffer.from(value.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+}
+
+export interface PlaidWebhookClaims {
+  iat?: number;
+  request_body_sha256?: string;
+}
+
+export async function verifyPlaidWebhook(input: {
+  rawBody: string;
+  token: string | undefined;
+  fetchKey: (keyId: string) => Promise<Record<string, unknown>>;
+  now?: number;
+}): Promise<boolean> {
+  if (!input.token) return false;
+
+  const parts = input.token.split(".");
+  if (parts.length !== 3) return false;
+  const [encodedHeader, encodedPayload, encodedSignature] = parts as [string, string, string];
+
+  let header: { alg?: string; kid?: string };
+  try {
+    header = JSON.parse(base64UrlToBuffer(encodedHeader).toString("utf8")) as {
+      alg?: string;
+      kid?: string;
+    };
+  } catch {
+    return false;
+  }
+
+  if (header.alg !== "ES256" || !header.kid) return false;
+
+  let key: Record<string, unknown>;
+  try {
+    key = await input.fetchKey(header.kid);
+  } catch {
+    return false;
+  }
+
+  let signatureValid = false;
+  try {
+    const publicKey = createPublicKey({ key: key as never, format: "jwk" });
+    signatureValid = verifySignature(
+      "sha256",
+      Buffer.from(`${encodedHeader}.${encodedPayload}`, "utf8"),
+      { key: publicKey, dsaEncoding: "ieee-p1363" },
+      base64UrlToBuffer(encodedSignature),
+    );
+  } catch {
+    return false;
+  }
+  if (!signatureValid) return false;
+
+  let claims: PlaidWebhookClaims;
+  try {
+    claims = JSON.parse(base64UrlToBuffer(encodedPayload).toString("utf8")) as PlaidWebhookClaims;
+  } catch {
+    return false;
+  }
+
+  const now = input.now ?? Date.now();
+  if (typeof claims.iat !== "number" || now - claims.iat * 1000 > 5 * 60_000) return false;
+
+  const expected = createHash("sha256").update(input.rawBody, "utf8").digest("hex");
+  const given = String(claims.request_body_sha256 ?? "");
+  if (given.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(given, "utf8"), Buffer.from(expected, "utf8"));
 }
 
 export class MockIncomeProvider implements IncomeProvider {
   readonly name = "Plaid (mock)";
+  readonly key = "mock" as const;
+
+  async ensureUser(input: {
+    clientUserId: string;
+    existingUserId: string | null;
+  }): Promise<string> {
+    if (input.existingUserId) return input.existingUserId;
+    return `usr-mock-${createHash("sha256").update(input.clientUserId).digest("hex").slice(0, 16)}`;
+  }
 
   async createLinkSession(input: {
-    partyId: string;
-    applicationId: string;
-    legalName: string;
+    providerUserId: string;
+    daysRequested?: number | undefined;
   }): Promise<IncomeLinkSession> {
-    const digest = createHash("sha256").update(input.applicationId).digest("hex");
+    const digest = createHash("sha256").update(input.providerUserId).digest("hex");
     return {
       linkToken: `link-mock-${digest.slice(0, 24)}`,
       expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
       provider: this.name,
+      daysRequested: input.daysRequested ?? DEFAULT_DAYS_REQUESTED,
     };
   }
 
-  async verify(publicToken: string): Promise<IncomeVerificationResult> {
+  async fetchIncome(input: {
+    providerUserId: string;
+    daysRequested?: number | undefined;
+  }): Promise<IncomeVerificationResult> {
     const checkedAt = new Date().toISOString();
-    const digest = createHash("sha256").update(publicToken).digest();
+    const daysRequested = input.daysRequested ?? DEFAULT_DAYS_REQUESTED;
+    const digest = createHash("sha256").update(input.providerUserId).digest();
     const selector = digest[0]! % 8;
 
     if (selector === 0) {
@@ -203,6 +365,7 @@ export class MockIncomeProvider implements IncomeProvider {
         cadence: null,
         employerName: null,
         confidence: null,
+        daysRequested,
         checkedAt,
         unavailableReason: "No recognisable income deposits were found on the linked account.",
       };
@@ -218,6 +381,7 @@ export class MockIncomeProvider implements IncomeProvider {
       cadence: "monthly",
       employerName: selector % 2 === 0 ? "Memorial Hermann" : "Royal Caribbean",
       confidence: "HIGH",
+      daysRequested,
       checkedAt,
     };
   }
@@ -234,6 +398,11 @@ export function incomeProviderConfigured(): boolean {
   return Boolean(env.PLAID_CLIENT_ID && env.PLAID_SECRET);
 }
 
+export function incomeWebhookUrl(): string | undefined {
+  if (!env.PUBLIC_API_URL) return undefined;
+  return `${env.PUBLIC_API_URL.replace(/\/$/, "")}/webhooks/screening/plaid`;
+}
+
 export function assertIncomeSupported(countryCode: string | null | undefined): void {
   if (!incomeVerificationSupported(countryCode)) {
     throw badRequest(
@@ -241,4 +410,14 @@ export function assertIncomeSupported(countryCode: string | null | undefined): v
         "operate in Nigeria.",
     );
   }
+}
+
+export function assertLinkSessionExists(providerUserId: string | null | undefined): string {
+  if (!providerUserId) {
+    throw unprocessable(
+      "No income verification was started for this application. Open the bank connection step " +
+        "again before submitting a result.",
+    );
+  }
+  return providerUserId;
 }

@@ -99,6 +99,48 @@ envVarGroups:
       - key: TWILIO_WHATSAPP_CONTENT_SID
         sync: false
 
+      # -------------------------------------------------- screening and income
+      #
+      # Platform-wide, by decision: one account serves every organisation. The
+      # adapters read these through a single factory, so moving to per-agency
+      # credentials later is one change there rather than at each call site.
+      #
+      # PUBLIC_API_URL is this service's own public address. Plaid is handed it
+      # as the webhook on every link token; without it a finished verification
+      # has nowhere to report back to.
+      - key: PUBLIC_API_URL
+        sync: false
+
+      - key: PLAID_CLIENT_ID
+        sync: false
+      - key: PLAID_SECRET
+        sync: false
+      - key: PLAID_ENVIRONMENT
+        value: sandbox
+
+      # CHECKR_TENANT_SCREENING_APPROVED stays false until Checkr confirms in
+      # writing that this account carries tenant-screening purpose. An ordinary
+      # Checkr account is approved for EMPLOYMENT only, and deciding a tenancy
+      # from an employment-purpose report breaks the FCRA. The adapter refuses
+      # applicant screening while this is false.
+      - key: CHECKR_API_KEY
+        sync: false
+      - key: CHECKR_WEBHOOK_SECRET
+        sync: false
+      - key: CHECKR_ENVIRONMENT
+        value: sandbox
+      - key: CHECKR_TENANT_SCREENING_APPROVED
+        value: "false"
+
+      # RentPrep's endpoint is partner-specific and has no safe default, so the
+      # base URL is configuration rather than a constant.
+      - key: RENTPREP_API_KEY
+        sync: false
+      - key: RENTPREP_BASE_URL
+        sync: false
+      - key: RENTPREP_WEBHOOK_SECRET
+        sync: false
+
       # -------------------------------------------------- online rent collection
       #
       # Each organisation connects its OWN Stripe or Paystack account, so no

@@ -1,5 +1,6 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import pg from "pg";
+import { fixtureDatabase } from "./fixture.js";
 import {
   CODE_TTL_MINUTES,
   MAX_ATTEMPTS,
@@ -27,30 +28,9 @@ import {
  * cannot tell you whether that statement actually holds.
  */
 
-const connectionString = (process.env["DATABASE_URL"] ?? "").replace(/[?&]sslmode=[^&]*/g, "");
-
-const pool = new pg.Pool({
-  connectionString,
-  ssl: { rejectUnauthorized: false },
-  max: 2,
-  connectionTimeoutMillis: 30_000,
-});
-
-afterAll(async () => {
-  await pool.end();
-});
+const { inRollback } = fixtureDatabase();
 
 /** Runs in a transaction that is always rolled back, like the RLS suite. */
-async function inRollback<T>(run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("begin");
-    return await run(client);
-  } finally {
-    await client.query("rollback").catch(() => {});
-    client.release();
-  }
-}
 
 /** A property to hang the code off, taken from the seed rather than invented. */
 async function aProperty(client: pg.PoolClient): Promise<{ id: string; organisationId: string }> {

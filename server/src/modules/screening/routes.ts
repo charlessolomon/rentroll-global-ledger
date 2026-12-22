@@ -15,8 +15,12 @@ import {
 } from "../../lib/screening.js";
 import {
   assertIncomeSupported,
+  assertLinkSessionExists,
   incomeProvider,
   incomeProviderConfigured,
+  incomeWebhookUrl,
+  verifyPlaidWebhook,
+  type PlaidIncomeProvider,
 } from "../../lib/income.js";
 import { env } from "../../env.js";
 
@@ -79,6 +83,75 @@ async function applyEvent(
   }
 
   return row.id;
+}
+
+async function applyPlaidWebhook(
+  client: Queryable,
+  plaid: PlaidIncomeProvider,
+  rawBody: string,
+): Promise<boolean> {
+  let payload: { webhook_type?: string; user_id?: string };
+  try {
+    payload = JSON.parse(rawBody) as { webhook_type?: string; user_id?: string };
+  } catch {
+    return false;
+  }
+
+  if (payload.webhook_type !== "INCOME" || !payload.user_id) return false;
+
+  const { rows } = await client.query<{ party_id: string }>(
+    `select party_id from public.income_provider_users
+      where provider = 'plaid' and provider_user_id = $1`,
+    [payload.user_id],
+  );
+  const mapping = rows[0];
+  if (!mapping) return false;
+
+  const { rows: pending } = await client.query<{ id: string; days_requested: number | null }>(
+    `select id, days_requested from public.income_verifications
+      where party_id = $1 and provider = 'plaid'
+      order by created_at desc limit 1`,
+    [mapping.party_id],
+  );
+  const target = pending[0];
+  if (!target) return false;
+
+  const result = await plaid.fetchIncome({
+    providerUserId: payload.user_id,
+    daysRequested: target.days_requested ?? undefined,
+  });
+
+  await client.query(
+    `
+    update public.income_verifications
+       set status = $2,
+           verified_amount = $3::numeric,
+           verified_currency = $4::public.currency_code,
+           cadence = $5,
+           employer_name = $6,
+           provider_confidence = $7,
+           provider_reference = coalesce($8, provider_reference),
+           checked_at = $9::timestamptz,
+           days_requested = $10,
+           last_error = $11
+     where id = $1
+    `,
+    [
+      target.id,
+      result.status,
+      result.amount,
+      result.currency,
+      result.cadence,
+      result.employerName,
+      result.confidence,
+      result.providerReference,
+      result.checkedAt,
+      result.daysRequested,
+      result.unavailableReason ?? null,
+    ],
+  );
+
+  return true;
 }
 
 export async function screeningRoutes(fastify: FastifyInstance): Promise<void> {
@@ -531,7 +604,12 @@ export async function screeningRoutes(fastify: FastifyInstance): Promise<void> {
         params: z.object({ applicationId: z.string().uuid() }),
         body: z.object({ resumeToken: z.string().min(16).max(200) }),
         response: {
-          200: z.object({ linkToken: z.string(), expiresAt: z.string(), provider: z.string() }),
+          200: z.object({
+            linkToken: z.string(),
+            expiresAt: z.string(),
+            provider: z.string(),
+            daysRequested: z.number().int(),
+          }),
         },
       },
     },
@@ -542,12 +620,14 @@ export async function screeningRoutes(fastify: FastifyInstance): Promise<void> {
         contextFrom(request),
         async (client) => {
           const { rows } = await client.query<{
+            organisation_id: string;
             party_id: string;
             party_name: string;
             country: string;
           }>(
             `
-            select a.party_id, pa.name as party_name, j.country::text as country
+            select a.organisation_id, a.party_id, pa.name as party_name,
+                   j.country::text as country
               from public.applications a
               join public.parties pa on pa.id = a.party_id
               join public.properties p on p.id = a.property_id
@@ -561,13 +641,34 @@ export async function screeningRoutes(fastify: FastifyInstance): Promise<void> {
           if (!row) throw notFound("Application");
           assertIncomeSupported(row.country);
 
-          const session = await incomeProvider().createLinkSession({
-            partyId: row.party_id,
-            applicationId,
-            legalName: row.party_name,
+          const provider = incomeProvider();
+
+          const { rows: mapped } = await client.query<{ provider_user_id: string }>(
+            `select provider_user_id from public.income_provider_users
+              where provider = $1 and party_id = $2`,
+            [provider.key, row.party_id],
+          );
+
+          const providerUserId = await provider.ensureUser({
+            clientUserId: row.party_id,
+            existingUserId: mapped[0]?.provider_user_id ?? null,
           });
 
-          return session;
+          await client.query(
+            `
+            insert into public.income_provider_users
+              (organisation_id, party_id, provider, provider_user_id)
+            values ($1, $2, $3, $4)
+            on conflict (provider, party_id)
+              do update set provider_user_id = excluded.provider_user_id
+            `,
+            [row.organisation_id, row.party_id, provider.key, providerUserId],
+          );
+
+          return provider.createLinkSession({
+            providerUserId,
+            webhookUrl: incomeWebhookUrl(),
+          });
         },
         PUBLIC_INCOME_REASON,
       );
@@ -607,15 +708,19 @@ export async function screeningRoutes(fastify: FastifyInstance): Promise<void> {
             organisation_id: string;
             party_id: string;
             country: string;
+            provider_user_id: string | null;
           }>(
             `
-            select a.organisation_id, a.party_id, j.country::text as country
+            select a.organisation_id, a.party_id, j.country::text as country,
+                   ipu.provider_user_id
               from public.applications a
               join public.properties p on p.id = a.property_id
               join public.jurisdictions j on j.code = p.jurisdiction_code
+              left join public.income_provider_users ipu
+                     on ipu.party_id = a.party_id and ipu.provider = $3
              where a.id = $1 and a.resume_token = $2
             `,
-            [applicationId, request.body.resumeToken],
+            [applicationId, request.body.resumeToken, incomeProvider().key],
           );
           const row = rows[0];
           if (!row) throw notFound("Application");
@@ -625,7 +730,10 @@ export async function screeningRoutes(fastify: FastifyInstance): Promise<void> {
         PUBLIC_INCOME_REASON,
       );
 
-      const result = await incomeProvider().verify(request.body.publicToken);
+      const provider = incomeProvider();
+      const result = await provider.fetchIncome({
+        providerUserId: assertLinkSessionExists(subject.provider_user_id),
+      });
 
       return withElevated(
         contextFrom(request),
@@ -635,15 +743,16 @@ export async function screeningRoutes(fastify: FastifyInstance): Promise<void> {
             insert into public.income_verifications
               (organisation_id, application_id, party_id, provider, provider_reference, status,
                verified_amount, verified_currency, cadence, employer_name, provider_confidence,
-               consent_given, consent_at, checked_at, last_error)
+               consent_given, consent_at, checked_at, last_error, provider_user_id,
+               days_requested)
             values ($1, $2, $3, $4, $5, $6, $7::numeric, $8::public.currency_code, $9, $10, $11,
-                    true, now(), $12::timestamptz, $13)
+                    true, now(), $12::timestamptz, $13, $14, $15)
             `,
             [
               subject.organisation_id,
               applicationId,
               subject.party_id,
-              result.provider.toLowerCase().startsWith("plaid") ? "plaid" : "mock",
+              provider.key,
               result.providerReference,
               result.status,
               result.amount,
@@ -653,6 +762,8 @@ export async function screeningRoutes(fastify: FastifyInstance): Promise<void> {
               result.confidence,
               result.checkedAt,
               result.unavailableReason ?? null,
+              subject.provider_user_id,
+              result.daysRequested,
             ],
           );
 
@@ -692,12 +803,38 @@ export async function screeningWebhookRoutes(fastify: FastifyInstance): Promise<
   fastify.post<{ Params: { provider: string } }>(
     "/webhooks/screening/:provider",
     async (request, reply) => {
+      const raw = (request.body as { raw?: string })?.raw ?? "";
+
+      if (request.params.provider === "plaid") {
+        if (!incomeProviderConfigured()) {
+          return reply.status(404).send({ received: false });
+        }
+
+        const plaid = incomeProvider() as PlaidIncomeProvider;
+        const verified = await verifyPlaidWebhook({
+          rawBody: raw,
+          token: request.headers["plaid-verification"] as string | undefined,
+          fetchKey: (keyId) => plaid.webhookVerificationKey(keyId),
+        });
+
+        if (!verified) {
+          request.log.warn({ provider: "plaid" }, "plaid webhook verification rejected");
+          return reply.status(401).send({ received: false });
+        }
+
+        const applied = await withElevated(
+          contextFrom(request, null),
+          async (client) => applyPlaidWebhook(client, plaid, raw),
+          WEBHOOK_REASON,
+        );
+
+        return reply.status(200).send({ received: true, applied });
+      }
+
       const key = request.params.provider as ScreeningProviderKey;
       if (key !== "checkr" && key !== "rentprep") {
         return reply.status(404).send({ received: false });
       }
-
-      const raw = (request.body as { raw?: string })?.raw ?? "";
       const signature =
         (request.headers["x-checkr-signature"] as string | undefined) ??
         (request.headers["x-rentprep-signature"] as string | undefined) ??

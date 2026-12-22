@@ -1,5 +1,6 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import pg from "pg";
+import { fixtureDatabase } from "./fixture.js";
 
 /**
  * RLS REGRESSION SUITE
@@ -33,18 +34,7 @@ const USER = {
   field: "c0000000-0000-4000-8000-000000000007", // INTERNAL, SCOPED to 2, no money
 };
 
-const connectionString = (process.env["DATABASE_URL"] ?? "").replace(/[?&]sslmode=[^&]*/g, "");
-
-const pool = new pg.Pool({
-  connectionString,
-  ssl: { rejectUnauthorized: false },
-  max: 4,
-  connectionTimeoutMillis: 30_000,
-});
-
-afterAll(async () => {
-  await pool.end();
-});
+const { inRollback } = fixtureDatabase();
 
 /** Runs `fn` as `userId`, then rolls back. Mirrors db.ts exactly. */
 async function asUser<T>(
@@ -52,9 +42,7 @@ async function asUser<T>(
   organisationId: string | null,
   fn: (query: (sql: string, params?: unknown[]) => Promise<pg.QueryResult>) => Promise<T>,
 ): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("begin");
+  return inRollback(async (client) => {
     await client.query("select set_config('request.jwt.claims', $1, true)", [
       JSON.stringify({ sub: userId, role: "authenticated" }),
     ]);
@@ -64,16 +52,8 @@ async function asUser<T>(
       ]);
     }
     await client.query("set local role authenticated");
-    return await fn((sql, params) => client.query(sql, params));
-  } finally {
-    try {
-      await client.query("rollback");
-      await client.query("reset role");
-    } catch {
-      /* connection discarded */
-    }
-    client.release();
-  }
+    return fn((sql, params) => client.query(sql, params));
+  });
 }
 
 const count = async (
@@ -150,15 +130,12 @@ describe("layer 4 — property scope", () => {
   it("no policy in public is declared FOR ALL", async () => {
     // Structural guard. FOR ALL includes SELECT and is OR'd with the _select
     // policy, which is how read access silently widens past scope.
-    const client = await pool.connect();
-    try {
+    await inRollback(async (client) => {
       const { rows } = await client.query(
         "select tablename, policyname from pg_policies where schemaname='public' and cmd='ALL'",
       );
       expect(rows).toEqual([]);
-    } finally {
-      client.release();
-    }
+    });
   });
 });
 
@@ -305,8 +282,7 @@ describe("layer 3 — permissions", () => {
 
 describe("the ledger", () => {
   it("allocated_amount always equals the sum of live allocations", async () => {
-    const client = await pool.connect();
-    try {
+    await inRollback(async (client) => {
       const { rows } = await client.query(`
         select count(*)::int as bad from public.charges c
         where c.allocated_amount <> coalesce((
@@ -315,39 +291,29 @@ describe("the ledger", () => {
           where a.charge_id = c.id and p.voided_at is null), 0)
       `);
       expect(rows[0].bad).toBe(0);
-    } finally {
-      client.release();
-    }
+    });
   });
 
   it("no charge is over-allocated", async () => {
-    const client = await pool.connect();
-    try {
+    await inRollback(async (client) => {
       const { rows } = await client.query(
         "select count(*)::int as bad from public.charges where allocated_amount > amount",
       );
       expect(rows[0].bad).toBe(0);
-    } finally {
-      client.release();
-    }
+    });
   });
 
   it("days_late is zero on settled charges", async () => {
-    const client = await pool.connect();
-    try {
+    await inRollback(async (client) => {
       const { rows } = await client.query(
         "select count(*)::int as bad from public.charge_balances where status='paid' and days_late <> 0",
       );
       expect(rows[0].bad).toBe(0);
-    } finally {
-      client.release();
-    }
+    });
   });
 
   it("refuses an allocation that crosses currencies", async () => {
-    const client = await pool.connect();
-    try {
-      await client.query("begin");
+    await inRollback(async (client) => {
       const ngn = await client.query(
         "select id, tenancy_id from public.charges where currency='NGN' limit 1",
       );
@@ -361,26 +327,18 @@ describe("the ledger", () => {
           [ORG_ASHGROVE, usdPayment.rows[0].id, ngn.rows[0].id],
         ),
       ).rejects.toThrow();
-    } finally {
-      await client.query("rollback").catch(() => {});
-      client.release();
-    }
+    });
   });
 });
 
 describe("the audit trail", () => {
   it("cannot be updated or deleted", async () => {
-    const client = await pool.connect();
-    try {
-      await client.query("begin");
+    await inRollback(async (client) => {
       await expect(
         client.query(
           "update public.audit_entries set action='tampered' where id = (select min(id) from public.audit_entries)",
         ),
       ).rejects.toThrow(/append-only/i);
-    } finally {
-      await client.query("rollback").catch(() => {});
-      client.release();
-    }
+    });
   });
 });

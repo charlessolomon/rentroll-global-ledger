@@ -1,15 +1,9 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import pg from "pg";
+import { fixtureDatabase } from "./fixture.js";
 import { hasFinerPrecision, splitInstalments } from "../lib/instalments.js";
 
-const connectionString = (process.env["DATABASE_URL"] ?? "").replace(/[?&]sslmode=[^&]*/g, "");
-
-const pool = new pg.Pool({
-  connectionString,
-  ssl: { rejectUnauthorized: false },
-  max: 2,
-  connectionTimeoutMillis: 30_000,
-});
+const { inRollback } = fixtureDatabase();
 
 const ORG_ASHGROVE = "d0000000-0000-4000-8000-00000000000a";
 const ORG_KATAMPE = "d0000000-0000-4000-8000-00000000000b";
@@ -18,21 +12,6 @@ const USER = {
   agent: "c0000000-0000-4000-8000-000000000002",
   field: "c0000000-0000-4000-8000-000000000007",
 };
-
-afterAll(async () => {
-  await pool.end();
-});
-
-async function inRollback<T>(run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("begin");
-    return await run(client);
-  } finally {
-    await client.query("rollback").catch(() => {});
-    client.release();
-  }
-}
 
 async function asUser(
   client: pg.PoolClient,
@@ -281,8 +260,7 @@ describe("access control", () => {
   });
 
   it("declares no FOR ALL policy on any sales table", async () => {
-    const client = await pool.connect();
-    try {
+    await inRollback(async (client) => {
       const { rows } = await client.query(
         `select tablename, policyname from pg_policies
           where schemaname = 'public'
@@ -290,9 +268,7 @@ describe("access control", () => {
             and cmd = 'ALL'`,
       );
       expect(rows).toEqual([]);
-    } finally {
-      client.release();
-    }
+    });
   });
 });
 

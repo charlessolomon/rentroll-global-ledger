@@ -1,16 +1,10 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import pg from "pg";
+import { fixtureDatabase } from "./fixture.js";
 import { conditionReportDueOn, submissionStatus } from "../lib/condition-reports.js";
 import { hashInboundToken, parseSender } from "../modules/intake/routes.js";
 
-const connectionString = (process.env["DATABASE_URL"] ?? "").replace(/[?&]sslmode=[^&]*/g, "");
-
-const pool = new pg.Pool({
-  connectionString,
-  ssl: { rejectUnauthorized: false },
-  max: 2,
-  connectionTimeoutMillis: 30_000,
-});
+const { inRollback } = fixtureDatabase();
 
 const ORG = "d0000000-0000-4000-8000-00000000000a";
 const USER = {
@@ -19,21 +13,6 @@ const USER = {
   owner: "c0000000-0000-4000-8000-000000000005",
   tenant: "c0000000-0000-4000-8000-000000000006",
 };
-
-afterAll(async () => {
-  await pool.end();
-});
-
-async function inRollback<T>(run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("begin");
-    return await run(client);
-  } finally {
-    await client.query("rollback").catch(() => {});
-    client.release();
-  }
-}
 
 async function asUser(client: pg.PoolClient, userId: string): Promise<void> {
   await client.query(`select set_config('request.jwt.claims', $1, true)`, [

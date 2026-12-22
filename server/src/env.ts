@@ -128,6 +128,7 @@ const schema = z
 
     /** Where a payer is returned after paying. The frontend's own origin. */
     PAYMENT_RETURN_URL: z.string().url().optional(),
+    PUBLIC_API_URL: z.string().url().optional(),
 
     PLAID_CLIENT_ID: z.string().min(10).optional(),
     PLAID_SECRET: z.string().min(10).optional(),

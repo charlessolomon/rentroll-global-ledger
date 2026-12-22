@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHmac } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  generateKeyPairSync,
+  sign as signBuffer,
+  type KeyObject,
+} from "node:crypto";
 import {
   CheckrProvider,
   MockScreeningProvider,
@@ -12,6 +18,10 @@ import {
   PlaidIncomeProvider,
   assertIncomeSupported,
   incomeVerificationSupported,
+  monthlyFromSource,
+  pickPrimarySource,
+  verifyPlaidWebhook,
+  type IncomeProvider,
 } from "../lib/income.js";
 
 const SECRET = "whsec_test_secret_value";
@@ -200,116 +210,291 @@ describe("income verification geography", () => {
   });
 });
 
-describe("Plaid income verification", () => {
-  function stubFetch(handlers: Record<string, unknown>) {
-    const calls: string[] = [];
+describe("Plaid request bodies", () => {
+  interface Sent {
+    path: string;
+    body: Record<string, unknown>;
+  }
+
+  function stubPlaid(handlers: Record<string, unknown>): Sent[] {
+    const sent: Sent[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init: { body?: string }) => {
         const path = new URL(url).pathname;
-        calls.push(path);
+        sent.push({ path, body: JSON.parse(init.body ?? "{}") as Record<string, unknown> });
         const payload = handlers[path];
         if (payload === undefined) {
-          return new Response(JSON.stringify({ error_message: "unexpected" }), { status: 400 });
+          return new Response(JSON.stringify({ error_code: "UNEXPECTED" }), { status: 400 });
         }
         return new Response(JSON.stringify(payload), { status: 200 });
       }),
     );
-    return calls;
+    return sent;
   }
 
-  const provider = new PlaidIncomeProvider("client", "secret", "https://sandbox.plaid.com");
+  const provider = new PlaidIncomeProvider("client-id", "secret", "https://sandbox.plaid.com");
 
-  it("returns the verified figure and employer", async () => {
-    stubFetch({
-      "/item/public_token/exchange": { access_token: "access-sandbox-1", item_id: "item-1" },
-      "/credit/bank_income/get": {
-        bank_income: [
+  const incomeReport = {
+    bank_income: [
+      {
+        bank_income_id: "inc-1",
+        days_requested: 365,
+        bank_income_summary: { total_amounts: [{ amount: 73056, iso_currency_code: "USD" }] },
+        items: [
           {
-            bank_income_id: "inc-1",
             bank_income_sources: [
               {
-                employer_name: "Memorial Hermann",
-                total_amount: 6200,
-                iso_currency_code: "USD",
+                income_description: "MEMORIAL HERMANN PAYROLL",
+                total_amount: 73056,
+                pay_frequency: "BIWEEKLY",
                 income_category: "SALARY",
+                start_date: "2026-01-01",
+                end_date: "2026-12-31",
               },
             ],
           },
         ],
       },
-      "/item/remove": { removed: true },
-    });
+    ],
+  };
 
-    const result = await provider.verify("public-sandbox-1");
-    expect(result).toMatchObject({
-      status: "verified",
-      amount: "6200.00",
-      currency: "USD",
-      cadence: "monthly",
-      employerName: "Memorial Hermann",
-      providerReference: "inc-1",
-    });
+  it("creates the user with client_user_id and reads back user_id", async () => {
+    const sent = stubPlaid({ "/user/create": { user_id: "usr_abc", request_id: "r" } });
+    const userId = await provider.ensureUser({ clientUserId: "party-1", existingUserId: null });
+
+    expect(userId).toBe("usr_abc");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.path).toBe("/user/create");
+    expect(sent[0]!.body).toMatchObject({ client_user_id: "party-1" });
   });
 
-  it("discards the access token even on the happy path", async () => {
-    const calls = stubFetch({
-      "/item/public_token/exchange": { access_token: "access-sandbox-2", item_id: "item-2" },
-      "/credit/bank_income/get": {
-        bank_income: [{ bank_income_sources: [{ total_amount: 1000 }] }],
-      },
-      "/item/remove": { removed: true },
+  it("does not call /user/create again when the party already has one", async () => {
+    const sent = stubPlaid({});
+    const userId = await provider.ensureUser({
+      clientUserId: "party-1",
+      existingUserId: "usr_existing",
     });
-    await provider.verify("public-sandbox-2");
-    expect(calls).toContain("/item/remove");
+
+    expect(userId).toBe("usr_existing");
+    expect(sent).toHaveLength(0);
   });
 
-  it("discards the access token even when the income call fails", async () => {
-    const calls = stubFetch({
-      "/item/public_token/exchange": { access_token: "access-sandbox-3", item_id: "item-3" },
-      "/item/remove": { removed: true },
+  it("sends user_id at the top level of the link token, not inside user", async () => {
+    const sent = stubPlaid({
+      "/link/token/create": { link_token: "link-1", expiration: "2026-12-21T12:00:00Z" },
     });
-    await expect(provider.verify("public-sandbox-3")).rejects.toThrow();
-    expect(calls).toContain("/item/remove");
+    await provider.createLinkSession({ providerUserId: "usr_abc" });
+
+    const body = sent[0]!.body;
+    expect(body["user_id"]).toBe("usr_abc");
+    expect(body["user"]).toBeUndefined();
   });
 
-  it("reports unavailable rather than verified when no income is found", async () => {
-    stubFetch({
-      "/item/public_token/exchange": { access_token: "access-sandbox-4", item_id: "item-4" },
-      "/credit/bank_income/get": { bank_income: [{ bank_income_sources: [] }] },
-      "/item/remove": { removed: true },
+  it("sends the required days_requested under income_verification.bank_income", async () => {
+    const sent = stubPlaid({
+      "/link/token/create": { link_token: "link-1", expiration: "2026-12-21T12:00:00Z" },
     });
-    const result = await provider.verify("public-sandbox-4");
+    await provider.createLinkSession({ providerUserId: "usr_abc", daysRequested: 180 });
+
+    const income = sent[0]!.body["income_verification"] as Record<string, unknown>;
+    expect(income["income_source_types"]).toEqual(["bank"]);
+    expect(income["bank_income"]).toEqual({ days_requested: 180 });
+  });
+
+  it("passes the webhook url through on the link token", async () => {
+    const sent = stubPlaid({
+      "/link/token/create": { link_token: "link-1", expiration: "2026-12-21T12:00:00Z" },
+    });
+    await provider.createLinkSession({
+      providerUserId: "usr_abc",
+      webhookUrl: "https://api.example.com/webhooks/screening/plaid",
+    });
+
+    expect(sent[0]!.body["webhook"]).toBe("https://api.example.com/webhooks/screening/plaid");
+  });
+
+  it("asks for income by user_id and never by access_token", async () => {
+    const sent = stubPlaid({ "/credit/bank_income/get": incomeReport });
+    await provider.fetchIncome({ providerUserId: "usr_abc" });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.path).toBe("/credit/bank_income/get");
+    expect(sent[0]!.body["user_id"]).toBe("usr_abc");
+    expect(sent[0]!.body).not.toHaveProperty("access_token");
+    expect(sent[0]!.body).not.toHaveProperty("user_token");
+  });
+
+  it("never exchanges a public token, because bank income does not need one", async () => {
+    const sent = stubPlaid({ "/credit/bank_income/get": incomeReport });
+    await provider.fetchIncome({ providerUserId: "usr_abc" });
+
+    expect(sent.map((call) => call.path)).not.toContain("/item/public_token/exchange");
+    expect(sent.map((call) => call.path)).not.toContain("/item/remove");
+  });
+
+  it("carries the credentials on every call", async () => {
+    const sent = stubPlaid({ "/credit/bank_income/get": incomeReport });
+    await provider.fetchIncome({ providerUserId: "usr_abc" });
+
+    expect(sent[0]!.body).toMatchObject({ client_id: "client-id", secret: "secret" });
+  });
+
+  it("reads the employer from income_description, nested under items", async () => {
+    stubPlaid({ "/credit/bank_income/get": incomeReport });
+    const result = await provider.fetchIncome({ providerUserId: "usr_abc" });
+
+    expect(result.employerName).toBe("MEMORIAL HERMANN PAYROLL");
+    expect(result.status).toBe("verified");
+  });
+
+  it("converts the windowed total into a monthly figure", async () => {
+    stubPlaid({ "/credit/bank_income/get": incomeReport });
+    const result = await provider.fetchIncome({ providerUserId: "usr_abc" });
+
+    expect(Number(result.amount)).toBeGreaterThan(5500);
+    expect(Number(result.amount)).toBeLessThan(6500);
+    expect(result.cadence).toBe("monthly");
+    expect(result.daysRequested).toBe(365);
+  });
+
+  it("reports unavailable when the report carries no sources", async () => {
+    stubPlaid({
+      "/credit/bank_income/get": { bank_income: [{ bank_income_id: "inc-2", items: [] }] },
+    });
+    const result = await provider.fetchIncome({ providerUserId: "usr_abc" });
+
     expect(result.status).toBe("unavailable");
     expect(result.amount).toBeNull();
   });
+});
 
-  it("never returns the access token in its result", async () => {
-    stubFetch({
-      "/item/public_token/exchange": { access_token: "access-sandbox-5", item_id: "item-5" },
-      "/credit/bank_income/get": {
-        bank_income: [{ bank_income_sources: [{ total_amount: 2500 }] }],
-      },
-      "/item/remove": { removed: true },
+describe("turning a Plaid total into a monthly figure", () => {
+  it("divides a year of earnings into a month", () => {
+    expect(
+      monthlyFromSource(
+        { total_amount: 73056, start_date: "2026-01-01", end_date: "2026-12-31" },
+        365,
+      ),
+    ).toBe("6092.67");
+  });
+
+  it("uses the real span, not the window asked for", () => {
+    const sixtyDays = monthlyFromSource(
+      { total_amount: 12000, start_date: "2026-11-01", end_date: "2026-12-30" },
+      365,
+    );
+    expect(Number(sixtyDays)).toBeGreaterThan(6000);
+  });
+
+  it("falls back to days requested when the source carries no dates", () => {
+    expect(monthlyFromSource({ total_amount: 12176 }, 365)).toBe("1015.45");
+  });
+
+  it("refuses a zero or negative total", () => {
+    expect(monthlyFromSource({ total_amount: 0 }, 365)).toBeNull();
+    expect(monthlyFromSource({ total_amount: -5 }, 365)).toBeNull();
+  });
+
+  it("picks the largest income source as the primary one", () => {
+    const picked = pickPrimarySource([
+      { income_description: "SIDE GIG", total_amount: 900 },
+      { income_description: "MAIN JOB", total_amount: 54000 },
+    ]);
+    expect(picked?.income_description).toBe("MAIN JOB");
+  });
+});
+
+describe("Plaid webhook verification", () => {
+  const body = JSON.stringify({ webhook_type: "INCOME", user_id: "usr_abc" });
+
+  async function makeToken(options: {
+    alg?: string;
+    iat?: number;
+    sha?: string;
+    key: { privateKey: KeyObject; publicKey: KeyObject };
+  }) {
+    const header = { alg: options.alg ?? "ES256", kid: "kid-1", typ: "JWT" };
+    const claims = {
+      iat: options.iat ?? Math.floor(Date.now() / 1000),
+      request_body_sha256: options.sha ?? createHash("sha256").update(body, "utf8").digest("hex"),
+    };
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const signingInput = `${encode(header)}.${encode(claims)}`;
+    const signature = signBuffer("sha256", Buffer.from(signingInput), {
+      key: options.key.privateKey,
+      dsaEncoding: "ieee-p1363",
     });
-    const result = await provider.verify("public-sandbox-5");
-    expect(JSON.stringify(result)).not.toContain("access-sandbox-5");
+    return `${signingInput}.${signature.toString("base64url")}`;
+  }
+
+  const keys = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = keys.publicKey.export({ format: "jwk" }) as Record<string, unknown>;
+  const fetchKey = async () => jwk;
+
+  it("accepts a correctly signed webhook", async () => {
+    const token = await makeToken({ key: keys });
+    expect(await verifyPlaidWebhook({ rawBody: body, token, fetchKey })).toBe(true);
+  });
+
+  it("rejects a missing header", async () => {
+    expect(await verifyPlaidWebhook({ rawBody: body, token: undefined, fetchKey })).toBe(false);
+  });
+
+  it("rejects an algorithm other than ES256", async () => {
+    const token = await makeToken({ key: keys, alg: "HS256" });
+    expect(await verifyPlaidWebhook({ rawBody: body, token, fetchKey })).toBe(false);
+  });
+
+  it("rejects a body that does not match the hash claim", async () => {
+    const token = await makeToken({ key: keys });
+    expect(await verifyPlaidWebhook({ rawBody: `${body} tampered`, token, fetchKey })).toBe(false);
+  });
+
+  it("rejects a webhook older than five minutes", async () => {
+    const token = await makeToken({ key: keys, iat: Math.floor(Date.now() / 1000) - 400 });
+    expect(await verifyPlaidWebhook({ rawBody: body, token, fetchKey })).toBe(false);
+  });
+
+  it("rejects a signature made with a different key", async () => {
+    const other = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const token = await makeToken({ key: other });
+    expect(await verifyPlaidWebhook({ rawBody: body, token, fetchKey })).toBe(false);
+  });
+
+  it("rejects when the key cannot be fetched", async () => {
+    const token = await makeToken({ key: keys });
+    expect(
+      await verifyPlaidWebhook({
+        rawBody: body,
+        token,
+        fetchKey: async () => {
+          throw new Error("down");
+        },
+      }),
+    ).toBe(false);
   });
 });
 
 describe("the income mock", () => {
-  it("is deterministic", async () => {
+  it("is deterministic for the same user", async () => {
     const provider = new MockIncomeProvider();
-    const a = await provider.verify("token-1");
-    const b = await provider.verify("token-1");
+    const a = await provider.fetchIncome({ providerUserId: "usr-1" });
+    const b = await provider.fetchIncome({ providerUserId: "usr-1" });
     expect(a).toEqual({ ...b, checkedAt: a.checkedAt });
   });
 
-  it("produces a usable monthly figure", async () => {
-    const result = await new MockIncomeProvider().verify("token-happy");
-    if (result.status === "verified") {
-      expect(Number(result.amount)).toBeGreaterThan(0);
-      expect(result.cadence).toBe("monthly");
-    }
+  it("reuses an existing user id", async () => {
+    const provider = new MockIncomeProvider();
+    expect(await provider.ensureUser({ clientUserId: "party-1", existingUserId: "usr-kept" })).toBe(
+      "usr-kept",
+    );
+  });
+
+  it("satisfies the same interface as the real provider", () => {
+    const mock: IncomeProvider = new MockIncomeProvider();
+    expect(typeof mock.ensureUser).toBe("function");
+    expect(typeof mock.createLinkSession).toBe("function");
+    expect(typeof mock.fetchIncome).toBe("function");
   });
 });
