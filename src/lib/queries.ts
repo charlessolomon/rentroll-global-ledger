@@ -3561,6 +3561,54 @@ export function useUpdateMilestone(contractId: string) {
   });
 }
 
+export function useUpdateSalesContract(contractId: string) {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string; status: string },
+    ApiError,
+    {
+      status?: "draft" | "reserved" | "exchanged" | "completed" | "cancelled";
+      completionTarget?: string | null;
+      notes?: string | null;
+    }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/sales-contracts/${contractId}`, {
+        method: "PATCH",
+        body,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sales-contracts"] });
+      void queryClient.invalidateQueries({ queryKey: ["sales-contract", contractId] });
+    },
+  });
+}
+
+export function useAddSaleMilestone(contractId: string) {
+  const { session } = useSession();
+  const queryClient = useQueryClient();
+  const orgId = session?.organisationId;
+
+  return useMutation<
+    { id: string },
+    ApiError,
+    { label: string; sequence: number; dueDate?: string }
+  >({
+    mutationFn: (body) =>
+      apiFetch(`/v1/organisations/${orgId}/sales-contracts/${contractId}/milestones`, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sales-contract", contractId] });
+      void queryClient.invalidateQueries({ queryKey: ["sales-contracts"] });
+    },
+  });
+}
+
 export interface CreateSalesContractInput {
   propertyId: string;
   unitId?: string;

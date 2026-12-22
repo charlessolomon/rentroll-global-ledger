@@ -26,6 +26,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { useSalesContract, useSalesContracts, useUpdateMilestone } from "@/lib/queries";
+import { AddMilestoneForm, ContractControls } from "@/components/sales/ContractControls";
 import { useSession } from "@/lib/session-context";
 import { can } from "@/lib/permissions";
 import { formatDecimal } from "@/lib/money";
@@ -82,6 +83,14 @@ function ContractDetail({ contractId }: { contractId: string }) {
     >
       {data ? (
         <div className="space-y-6">
+          <ContractControls
+            contractId={contractId}
+            status={data.contract.status}
+            completionTarget={data.contract.completionTarget}
+            outstanding={data.contract.outstanding}
+            canEdit={canEdit}
+          />
+
           <div className="grid grid-cols-3 gap-3">
             <StatTile label="Price" footnote={data.contract.reference}>
               <span className="tabular">
@@ -225,6 +234,9 @@ function ContractDetail({ contractId }: { contractId: string }) {
                 })}
               </ol>
             )}
+            {canEdit && data.contract.status !== "cancelled" ? (
+              <AddMilestoneForm contractId={contractId} nextSequence={data.milestones.length} />
+            ) : null}
           </section>
         </div>
       ) : null}

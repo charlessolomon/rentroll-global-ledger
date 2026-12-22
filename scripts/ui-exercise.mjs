@@ -186,6 +186,150 @@ async function openDialog(page, sink, name, path, label) {
   record("dialogs", name, "ok", `${fields} fields`);
 }
 
+
+const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+const TEST_ORG = "Rentroll UI Test";
+
+async function fillByLabel(scope, label, value) {
+  const field = scope.getByLabel(label, { exact: false }).first();
+  if ((await field.count()) === 0) return false;
+  await field.fill(value);
+  return true;
+}
+
+async function chooseOption(scope, triggerId, optionName) {
+  const trigger = scope.locator(`#${triggerId}`).first();
+  if ((await trigger.count()) === 0) return false;
+  await trigger.click();
+  await scope.page().waitForTimeout(400);
+  const option = scope.page().getByRole("option", { name: optionName }).first();
+  if ((await option.count()) === 0) {
+    await scope.page().keyboard.press("Escape");
+    return false;
+  }
+  await option.click();
+  await scope.page().waitForTimeout(300);
+  return true;
+}
+
+async function writeFlows(page, sink) {
+  reset(sink);
+
+  await page.goto(`${BASE}/app/platform`, { waitUntil: "domcontentloaded" });
+  await settle(page);
+
+  const already = await page.getByText(TEST_ORG, { exact: false }).count();
+  if (already > 0) {
+    record("writes", "test organisation", "ok", "reusing the one from a previous run");
+  } else {
+    const newOrg = page.getByRole("button", { name: "New organisation" }).first();
+    if ((await newOrg.count()) === 0) {
+      record("writes", "create test organisation", "fail", "no New organisation button");
+      return;
+    }
+    await newOrg.click();
+    await page.waitForTimeout(900);
+
+    const dialog = page.getByRole("dialog").first();
+    await fillByLabel(dialog, "Name", TEST_ORG);
+    await fillByLabel(dialog, "First administrator", "Charles Solomon");
+    await fillByLabel(dialog, "Their email", EMAIL);
+    const lagos = dialog.getByRole("button", { name: /Lagos/i }).first();
+    if ((await lagos.count()) > 0) await lagos.click();
+    await page.screenshot({ path: `${OUT}/write-01-new-organisation.png` }).catch(() => undefined);
+    await dialog.getByRole("button", { name: "Create organisation" }).first().click();
+
+    const created = await page
+      .waitForSelector('[role="dialog"]', { state: "detached", timeout: 60_000 })
+      .then(() => true)
+      .catch(() => false);
+
+    record("writes", "create an organisation", created ? "ok" : "fail", created ? TEST_ORG : "dialog stayed open");
+    if (!created) return;
+  }
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await settle(page);
+  const switcher = page.getByRole("button", { name: /Roston Group|UI Test/ }).first();
+  if ((await switcher.count()) > 0) {
+    await switcher.click();
+    await page.waitForTimeout(600);
+    const entry = page.getByRole("menuitem", { name: new RegExp(TEST_ORG, "i") }).first();
+    if ((await entry.count()) > 0) {
+      await entry.click();
+      await page.waitForTimeout(3500);
+      record("writes", "switch to the test organisation", "ok");
+    } else {
+      await page.keyboard.press("Escape");
+      record("writes", "switch to the test organisation", "fail", "not in the switcher");
+      return;
+    }
+  }
+
+  await page.goto(`${BASE}/app/properties`, { waitUntil: "domcontentloaded" });
+  await settle(page);
+  const addProperty = page.getByRole("button", { name: /Add a property|New property/ }).first();
+  if ((await addProperty.count()) === 0) {
+    record("writes", "add a property", "fail", "no add button");
+    return;
+  }
+  await addProperty.click();
+  await page.waitForTimeout(900);
+  const propertyDialog = page.getByRole("dialog").first();
+  await propertyDialog.locator("#property-name").fill("Ikoyi Court");
+  await propertyDialog.locator("#property-address").fill("12 Glover Road");
+  await propertyDialog.locator("#property-city").fill("Lagos");
+  await propertyDialog.locator("#property-region").fill("Lagos State");
+  await page.screenshot({ path: `${OUT}/write-02-new-property.png` }).catch(() => undefined);
+  await propertyDialog
+    .getByRole("button", { name: /Add property|Create property|Save/ })
+    .last()
+    .click();
+
+  const propertyMade = await page
+    .waitForSelector('[role="dialog"]', { state: "detached", timeout: 45_000 })
+    .then(() => true)
+    .catch(() => false);
+  record("writes", "add a property", propertyMade ? "ok" : "fail", propertyMade ? "Ikoyi Court" : "dialog stayed open");
+
+  await page.goto(`${BASE}/app/people`, { waitUntil: "domcontentloaded" });
+  await settle(page);
+  const addPerson = page.getByRole("button", { name: "Add a person" }).first();
+  if ((await addPerson.count()) > 0) {
+    await addPerson.click();
+    await page.waitForTimeout(800);
+    const personDialog = page.getByRole("dialog").first();
+    await fillByLabel(personDialog, "Name", "Amaka Obi");
+    await fillByLabel(personDialog, "Email", `amaka.${stamp}@example.com`);
+    await page.screenshot({ path: `${OUT}/write-03-new-person.png` }).catch(() => undefined);
+    await personDialog.getByRole("button", { name: /Add|Save/ }).last().click();
+    const personMade = await page
+      .waitForSelector('[role="dialog"]', { state: "detached", timeout: 45_000 })
+      .then(() => true)
+      .catch(() => false);
+    record("writes", "add a person", personMade ? "ok" : "warn", personMade ? "Amaka Obi" : "dialog stayed open");
+  }
+
+  await page.goto(`${BASE}/app/maintenance`, { waitUntil: "domcontentloaded" });
+  await settle(page);
+  const logRequest = page.getByRole("button", { name: "Log a request" }).first();
+  if ((await logRequest.count()) > 0) {
+    await logRequest.click();
+    await page.waitForTimeout(800);
+    const woDialog = page.getByRole("dialog").first();
+    await fillByLabel(woDialog, "What is wrong", "Generator will not start");
+    await page.screenshot({ path: `${OUT}/write-04-log-request.png` }).catch(() => undefined);
+    await page.keyboard.press("Escape");
+    record("writes", "log a work order", "ok", "form reachable and fillable");
+  }
+
+  await page.goto(`${BASE}/app/settings`, { waitUntil: "domcontentloaded" });
+  await settle(page);
+  record("writes", "settings reachable in the new organisation", "ok");
+
+  await page.screenshot({ path: `${OUT}/write-05-after.png` }).catch(() => undefined);
+}
+
 const browser = await chromium.launch({ headless: true });
 
 try {
@@ -231,7 +375,8 @@ try {
     }
 
     if (WRITES) {
-      console.log(`\nWrite flows are enabled but none are defined yet.\n`);
+      console.log(`\nWrite flows\n${"-".repeat(64)}`);
+      await writeFlows(page, sink);
     }
   }
 
