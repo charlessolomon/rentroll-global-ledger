@@ -165,14 +165,36 @@ SQL fails on a throwaway transaction rather than half-applying to your schema.
 > added it, and `verify:migrations` runs every pending migration in ONE
 > transaction — so a pair like "0017 adds `message.view`, 0018 uses it" always
 > fails there with `unsafe use of new value`. That is not a broken migration.
-> Apply such a pair as two separate transactions (one `npm run seed <file>` per
-> file), which is what the real migration runner does anyway.
+> Apply such a pair as two separate transactions, one file each, which is what
+> the real migration runner does anyway:
+>
+> ```bash
+> node --env-file=.env scripts/seed.mjs ../supabase/migrations/<file>.sql
+> ```
+>
+> **Not `npm run seed <file>`.** That script already hardcodes
+> `../supabase/seed.sql`, so npm appends your path as a second argument that
+> `seed.mjs` never reads — it silently re-runs the whole demo seed instead of
+> your migration, and reports success.
 
 Once it passes:
 
 ```bash
 supabase db push --db-url "<DATABASE_URL from server/.env>"
 ```
+
+> **`verify:migrations` passing is not the same as applied.** It replays pending
+> files and rolls them back. Check what the database actually holds with the
+> "Nothing pending" line it prints — if it lists files instead, they are still
+> unapplied. On 2026-09-17, `0026_written_off_outstanding` had been verified,
+> committed and never applied, so written-off charges were still being counted
+> as outstanding in every arrears total.
+>
+> If you apply a file by hand with `seed.mjs`, record it in
+> `supabase_migrations.schema_migrations` **only after** the apply succeeds.
+> `seed.mjs` prints the failing SQL and exits non-zero on error; chaining the
+> record step with `&&` after a command piped through `tail` hides that exit
+> code and records a migration that never ran.
 
 ## Building the frontend
 
